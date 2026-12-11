@@ -1136,7 +1136,7 @@ function windowsPathOf(p) {
   return "\\\\wsl.localhost\\" + WSL_DISTRO + p.replace(/\//g, "\\");
 }
 
-async function mintFilesToken(profileId, bodyStorageKey) {
+async function mintFilesToken(profileId, bodyStorageKey, label) {
   let storageKey = null;
   const s = await findLiveProfileSession(profileId).catch(() => null);
   if (s) storageKey = s.storageKey;
@@ -1148,9 +1148,13 @@ async function mintFilesToken(profileId, bodyStorageKey) {
       body: { error: "files_root_unavailable", message: `PC par Files folder nahi ban saka (${filesDirFor(storageKey)}): ${(e && e.message) || e}` }
     });
   }
+  // v23.2: opening Files creates the profile's PC folder right away
+  // (FILES_ROOT/<profile name>), even before the browser is started.
+  const lbl = typeof label === "string" && label ? label : null;
+  if (SYNC_ROOT) { try { syncDirFor(storageKey, lbl); } catch { /* sync will retry */ } }
   const raw = crypto.randomBytes(32).toString("hex");
   const exp = Date.now() + 5 * 60 * 1000;
-  filesGrants.set(hashToken(raw), { profileId, storageKey, exp });
+  filesGrants.set(hashToken(raw), { profileId, storageKey, label: lbl, exp });
   return { ok: true, token: raw, expiresAt: new Date(exp).toISOString() };
 }
 
@@ -1355,7 +1359,7 @@ async function handleFiles(req, res, url, parts) {
     filesGrants.delete(h);
     if (!g || g.exp <= Date.now()) { sendFilesExpiredPage(res); return true; }
     const raw = crypto.randomBytes(32).toString("hex");
-    filesCookies.set(hashToken(raw), { profileId: g.profileId, storageKey: g.storageKey, exp: Date.now() + 12 * 60 * 60 * 1000 });
+    filesCookies.set(hashToken(raw), { profileId: g.profileId, storageKey: g.storageKey, label: g.label || null, exp: Date.now() + 12 * 60 * 60 * 1000 });
     res.writeHead(302, {
       location: "/f/",
       "set-cookie": `${FILES_COOKIE}=${raw}; HttpOnly; Path=/f; Max-Age=43200; SameSite=Lax`
@@ -1658,6 +1662,15 @@ if (SYNC_ROOT) {
       if (!s.storageKey || seen.has(s.storageKey)) continue;
       seen.add(s.storageKey);
       syncOnce(s.storageKey, s.label).catch(() => { /* logged inside */ });
+    }
+    // v23.2: also while a Files manager page is open (cookie still valid),
+    // so a STOPPED profile's files reach the PC too.
+    const now = Date.now();
+    for (const [h, c] of filesCookies) {
+      if (c.exp <= now) { filesCookies.delete(h); continue; }
+      if (seen.has(c.storageKey)) continue;
+      seen.add(c.storageKey);
+      syncOnce(c.storageKey, c.label).catch(() => { /* logged inside */ });
     }
   }, SYNC_INTERVAL_MS).unref();
 }
@@ -2049,7 +2062,7 @@ const server = http.createServer(async (req, res) => {
       const pid = safeKey(parts[1]);
       if (!pid) return sendJson(res, 400, { error: "invalid profileId" });
       const body = await readBody(req);
-      return sendJson(res, 200, await mintFilesToken(pid, body && body.storageKey));
+      return sendJson(res, 200, await mintFilesToken(pid, body && body.storageKey, body && body.label));
     }
     // v21: mint / revoke a scoped code-access token for one profile.
     if (req.method === "POST" && parts[0] === "profiles" && parts[2] === "agent-token") {
