@@ -130,6 +130,9 @@ export interface BrowserOrchestrator {
   revokeAgentToken(profileId: string): Promise<void>;
   loginCheck(profileId: string, storageKey: string): Promise<LoginCheckResult>;
   uploadInbox(profileId: string, storageKey: string, fileName: string, data: Uint8Array): Promise<{ ok: boolean; name: string; size: number }>;
+  // v22 host feature: single-use token for the profile's FILES manager
+  // (opened at <public host>/f/<token>). Older hosts answer 404.
+  mintFilesToken(profileId: string, storageKey: string): Promise<{ token: string; expiresAt: string }>;
   /** Container egress must block RFC1918 / link-local / 169.254.169.254 (SSRF). Enforced by the orchestrator service + network policy, Phase 3 hardening. */
   readonly name: string;
 }
@@ -247,6 +250,12 @@ export class DockerOrchestrator implements BrowserOrchestrator {
     if (!res.ok) throw new OrchestratorHttpError(res.status, path);
     return (await res.json()) as { ok: boolean; name: string; size: number };
   }
+  async mintFilesToken(profileId: string, storageKey: string): Promise<{ token: string; expiresAt: string }> {
+    // storageKey lets a STOPPED profile open its Files too (a live
+    // session's key wins host-side). The app verified ownership first.
+    const r = await this.call<{ token: string; expiresAt: string }>(`/profiles/${profileId}/files-token`, { storageKey });
+    return { token: r.token, expiresAt: r.expiresAt };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -275,6 +284,7 @@ export class LocalStubOrchestrator implements BrowserOrchestrator {
   async revokeAgentToken(): Promise<void> { return this.refuse(); }
   async loginCheck(): Promise<LoginCheckResult> { return this.refuse(); }
   async uploadInbox(): Promise<{ ok: boolean; name: string; size: number }> { return this.refuse(); }
+  async mintFilesToken(): Promise<{ token: string; expiresAt: string }> { return this.refuse(); }
 }
 
 export function getOrchestrator(): BrowserOrchestrator {
