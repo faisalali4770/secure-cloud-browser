@@ -14,19 +14,11 @@ const securityItems = [
 
 export default function DashboardPage() {
   return (
-    <section className="space-y-6">
-      {/* Header band */}
-      <div className="glass relative overflow-hidden rounded-3xl p-6 sm:p-8">
-        <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-violet-600/25 blur-3xl" />
-        <div className="pointer-events-none absolute -left-10 -bottom-28 h-56 w-56 rounded-full bg-cyan-500/15 blur-3xl" />
-        <div className="relative flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="bg-gradient-to-r from-white via-white to-zinc-400 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent sm:text-4xl">
-              Dashboard
-            </h1>
-            <p className="mt-1.5 text-sm text-zinc-400">Your cloud browsers, sessions and sharing — in one place.</p>
-          </div>
-        </div>
+    <section className="space-y-8 pb-16">
+      {/* Header */}
+      <div className="space-y-2 pb-2">
+        <h1 className="text-4xl font-extrabold leading-none sm:text-5xl">Your browsers</h1>
+        <p className="text-[#B7C0D8]">One Chrome per job, running on your PC. Logins stay saved when you stop one.</p>
       </div>
 
       {/* Live browser panel + stat cards (one shared status fetch) */}
@@ -34,9 +26,9 @@ export default function DashboardPage() {
 
       {/* Activity + security */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <div className="glass rounded-3xl p-6">
+        <div className="glass rounded-2xl p-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-cyan-400 shadow-lg shadow-sky-500/25">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1E2A47]">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 12h4l2.5-6 4 12L16 12h5" />
               </svg>
@@ -51,9 +43,9 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        <div className="glass rounded-3xl p-6">
+        <div className="glass rounded-2xl p-6">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 shadow-lg shadow-indigo-500/25">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1E2A47]">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3l7 3v5c0 4.6-3 8.1-7 10-4-1.9-7-5.4-7-10V6z" />
                 <path d="m9 12 2 2 4-4" />
