@@ -42,7 +42,7 @@ export async function POST(req: Request) {
   if (!profile) return NextResponse.json({ error: "Profile not found." }, { status: 404 });
 
   try {
-    const minted = await getOrchestratorFor(resolved.base).mintFilesToken(profile.id, profile.storageKey);
+    const minted = await getOrchestratorFor(resolved.base).mintFilesToken(profile.id, profile.storageKey, profile.name);
     // Same public-base rule as the stream link in /api/browser/launch.
     const publicBase = resolved.fromHeartbeat
       ? resolved.base
