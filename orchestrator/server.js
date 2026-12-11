@@ -57,7 +57,7 @@
 //        and serves the file manager at /f/ (list / upload in chunks /
 //        download / new folder / delete / unzip), all strictly inside
 //        FILES_ROOT/<storageKey>, which launch() mounts into the browser
-//        at /home/browser/Files. FILES_ROOT defaults to /mnt/c/SCB-Files.
+//        at /scbfiles and links as /home/browser/Files. FILES_ROOT defaults to /mnt/c/SCB-Files.
 //   POST /containers/:sessionId/stream-token { tokenHash, expiresAt }
 //   GET  /s/:sessionId/:rawToken          -> validates the single-use stream
 //        token (compares SHA-256 hashes), sets a 5-minute stream cookie and
@@ -511,12 +511,14 @@ async function launch(body) {
       fs.writeFileSync(machineIdFile, crypto.randomBytes(16).toString("hex") + "\n", { mode: 0o600 });
     }
   } catch (e) { console.error("[identity] machine-id issue: " + ((e && e.message) || e)); }
-  // v22: the profile's Files folder on the PC disk, mounted at
-  // /home/browser/Files. Best-effort: if FILES_ROOT cannot be created
+  // v22.1: the profile's Files folder on the PC disk, mounted at
+  // /scbfiles (OUTSIDE the browser user's home) and only LINKED into
+  // the home below. Mounting it straight into /home/browser broke the
+  // KasmVNC screen websocket (found live 2026-12-11). Best-effort: if FILES_ROOT cannot be created
   // (drive missing, no permission) the browser still starts, just
   // without the Files folder — never a failed launch over it.
   let filesMount = [];
-  try { filesMount = ["-v", `${ensureFilesDir(storageKey)}:/home/browser/Files`]; }
+  try { filesMount = ["-v", `${ensureFilesDir(storageKey)}:/scbfiles`]; }
   catch (e) { console.error("[files] Files folder mount skipped: " + ((e && e.message) || e)); }
   const stableHostname = "scb-" + (String(storageKey).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "browser");
 
@@ -573,7 +575,7 @@ async function launch(body) {
   // launch — the folder itself is still reachable at /profile/Inbox.
   try { fs.mkdirSync(path.join(profileDir, "Inbox"), { recursive: true }); } catch { /* non-fatal */ }
   await dockerCode(["exec", containerId, "sh", "-c",
-    'mkdir -p /profile/Inbox "$HOME/Downloads" && ln -sfn /profile/Inbox "$HOME/Inbox" && ln -sfn /profile/Inbox "$HOME/Downloads/Inbox"; [ -d "$HOME/Files" ] && ln -sfn "$HOME/Files" "$HOME/Downloads/Files"; exit 0'
+    'mkdir -p /profile/Inbox "$HOME/Downloads" && ln -sfn /profile/Inbox "$HOME/Inbox" && ln -sfn /profile/Inbox "$HOME/Downloads/Inbox"; [ -d /scbfiles ] && ln -sfn /scbfiles "$HOME/Files" && ln -sfn /scbfiles "$HOME/Downloads/Files"; exit 0'
   ], 10000);
   // v21: the image xstartup launches Chrome WITHOUT the DevTools flags,
   // so relaunch it once — gracefully, via the exact restartBrowser flow —
@@ -1083,7 +1085,8 @@ function applyWalOverlay(wal, pageSize, out) {
 // Every profile gets its own "Files" folder on the PC's real disk:
 //   FILES_ROOT/<storageKey>      (default FILES_ROOT = /mnt/c/SCB-Files,
 //                                 i.e. C:\SCB-Files on Windows)
-// It is bind-mounted into the container at /home/browser/Files, so:
+// It is bind-mounted into the container at /scbfiles and linked as
+// /home/browser/Files (Home -> Files in the file picker), so:
 //   - anything put in that folder on Windows shows up in the cloud
 //     Chrome's file picker (Home -> Files), and
 //   - anything Chrome saves there shows up on the PC.
