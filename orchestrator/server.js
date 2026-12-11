@@ -58,6 +58,10 @@
 //        download / new folder / delete / unzip), all strictly inside
 //        <profile>/Files, which the browser sees at /profile/Files and
 //        as /home/browser/Files (Home -> Files), exactly like Inbox.
+//   (v23) With FILES_ROOT set (e.g. /mnt/e/SCB-Files), each live profile's
+//        Files folder is auto-synced both ways with FILES_ROOT/<profile
+//        name> every few seconds (no deletes), and Chrome's download
+//        folder is pointed at Files. Launch body may carry { label }.
 //   POST /containers/:sessionId/stream-token { tokenHash, expiresAt }
 //   GET  /s/:sessionId/:rawToken          -> validates the single-use stream
 //        token (compares SHA-256 hashes), sets a 5-minute stream cookie and
@@ -517,6 +521,8 @@ async function launch(body) {
   // screen websocket (found live 2026-12-11, twice).
   try { ensureFilesDir(storageKey); }
   catch (e) { console.error("[files] Files folder not created: " + ((e && e.message) || e)); }
+  // v23: Chrome downloads go straight into Files (see setChromeDownloadDir).
+  setChromeDownloadDir(profileDir);
   const stableHostname = "scb-" + (String(storageKey).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "browser");
 
   const args = [
@@ -546,6 +552,7 @@ async function launch(body) {
   const cdpIp = info[0].NetworkSettings.IPAddress || null;
   sessions.set(sessionId, {
     sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, storageKey, browser: browserKind,
+    label: typeof body.label === "string" ? body.label : null,
     streamTokenHash: null, streamExpiresAt: 0,
     startedAt: Date.now(), streamWsCount: 0, lastStreamSeenAt: 0
   });
@@ -617,8 +624,13 @@ async function reconnect(profileId) {
     // Browser kind from the container's image (v20, for restart-browser):
     // the Firefox image is "scb-firefox"; anything else is the Chrome image.
     const browser = /firefox/i.test((info[0].Config && info[0].Config.Image) || "") ? "firefox" : "chromium";
+    // v23: the storageKey is the folder mounted at /profile — recovered so
+    // the Files sync keeps running after an orchestrator restart.
+    const pm = (info[0].Mounts || []).find((m) => m && m.Destination === "/profile");
+    const storageKey = pm && pm.Source ? safeKey(path.basename(pm.Source)) : null;
     sessions.set(sessionId, {
       sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, browser, streamTokenHash: null, streamExpiresAt: 0,
+      ...(storageKey ? { storageKey } : {}),
       startedAt, streamWsCount: 0, lastStreamSeenAt: 0
     });
   }
@@ -1365,7 +1377,13 @@ async function handleFiles(req, res, url, parts) {
   const root = ensureFilesDir(sess.storageKey);
   const op = parts[2];
   const q = url.searchParams;
-  if (req.method === "GET" && op === "list") { sendJson(res, 200, filesList(root, q.get("p"))); return true; }
+  if (req.method === "GET" && op === "list") {
+    const out = filesList(root, q.get("p"));
+    const sd = SYNC_ROOT ? syncDirFor(sess.storageKey, null) : null;
+    if (sd) out.syncPath = windowsPathOf(sd) + (out.path ? "/" + out.path : "").replace(/\//g, "\\");
+    sendJson(res, 200, out);
+    return true;
+  }
   if (req.method === "GET" && op === "download") { filesDownload(req, res, root, q); return true; }
   if (req.method === "POST" && op === "upload") { sendJson(res, 200, await filesUpload(req, root, q)); return true; }
   if (req.method === "POST" && op === "mkdir") { sendJson(res, 200, filesMkdir(root, q)); return true; }
@@ -1401,7 +1419,7 @@ td.n{word-break:break-all}td.n a{color:#e4e4e7;cursor:pointer;text-decoration:no
 <h1>📁 Files</h1>
 <p class="sub">Ye folder aap ke PC par hai: <code id="pcpath">…</code><br>
 Cloud Chrome ke andar ye <b>Home → Files</b> mein milta hai (file picker mein bhi). Jo yahan dalo, Chrome mein dikhega — jo Chrome yahan save kare, PC par aa jayega.<br>
-<span id="free"></span></p>
+<span id="synchint" style="display:none">🔄 Ye folder PC ke saath khud sync hota hai — PC wale folder mein file daalo, kuch second mein yahan aa jayegi (aur ulta bhi). Delete sync nahi hota.<br></span><span id="free"></span></p>
 <div class="bar">
 <label class="btn p">⬆ Upload files<input id="up" type="file" multiple style="display:none"></label>
 <label class="btn p">📁 Upload folder<input id="upd" type="file" webkitdirectory directory multiple style="display:none"></label>
@@ -1424,7 +1442,8 @@ function msg(t){$("msg").innerHTML=t||""}
 function api(op,params,opts){var q=new URLSearchParams(params).toString();opts=opts||{};opts.headers=Object.assign({"x-scb-files":"1"},opts.headers||{});
  return fetch("/f/api/"+op+"?"+q,opts).then(function(r){return r.json().catch(function(){return{}}).then(function(d){if(!r.ok)throw new Error(d.message||d.error||("Error "+r.status));return d})})}
 function load(p,keep){cur=p||"";if(!keep)msg("");api("list",{p:cur},{method:"GET"}).then(function(d){
- $("pcpath").textContent=d.pcPath+(d.path?"\\\\"+d.path.replace(/\\//g,"\\\\"):"");
+ $("pcpath").textContent=d.syncPath?d.syncPath:(d.pcPath+(d.path?"\\\\"+d.path.replace(/\\//g,"\\\\"):""));
+ $("synchint").style.display=d.syncPath?"inline":"none";
  $("free").textContent=d.free!=null?("PC par khali jagah: "+fmt(d.free)):"";
  var c='<a data-p="">Files</a>',acc="";(d.path?d.path.split("/"):[]).forEach(function(s){acc=join(acc,s);c+=' / <a data-p="'+esc(acc)+'">'+esc(s)+'</a>'});$("crumbs").innerHTML=c;
  var h="";if(cur){var up=cur.split("/").slice(0,-1).join("/");h+='<tr><td class="n"><a data-p="'+esc(up)+'">⬑ ..</a></td><td></td><td></td><td></td></tr>'}
@@ -1468,6 +1487,188 @@ card.addEventListener("drop",function(e){var dt=e.dataTransfer;if(!dt)return;
 load("");
 })();
 </script></body></html>`;
+
+// --- v23: AUTO SYNC  Files (browser) <-> a normal PC folder ----------------
+// When FILES_ROOT is set (e.g. /mnt/e/SCB-Files = E:\SCB-Files), every LIVE
+// profile's Files folder is kept in step with FILES_ROOT/<profile name>:
+//   - drop an image into E:\SCB-Files\youtube  -> a few seconds later it
+//     is in the cloud Chrome at Home -> Files;
+//   - anything Chrome saves into Files (downloads go there by default,
+//     see setChromeDownloadDir) -> a few seconds later it is on E:.
+// No Windows folder is mounted into the container (that broke the KasmVNC
+// screen, 2026-12-11); the host copies files across instead.
+// Rules, kept deliberately simple and safe:
+//   - a file is copied only once it has stopped changing (same size and
+//     time on two polls in a row), so half-written files never travel;
+//   - same file on both sides -> the newer one wins; the copy gets the
+//     source's modified time, so it does not bounce back;
+//   - DELETES ARE NOT SYNCED: nothing is ever deleted by the sync (delete a
+//     file on both sides if you want it gone);
+//   - partial downloads (.crdownload), uploads in progress (.scbpart),
+//     .scb* control files and Windows clutter are skipped.
+const SYNC_ROOT = (process.env.FILES_ROOT || "").replace(/\/+$/, "");
+const SYNC_INTERVAL_MS = Math.max(2000, Number(process.env.FILES_SYNC_INTERVAL_MS || 4000));
+const SYNC_MAX_ENTRIES = 50000;
+const syncBusy = new Set(); // storageKey
+const syncSnap = new Map(); // storageKey -> { a: Map, b: Map } previous polls
+const syncLastErr = new Map(); // storageKey -> last error text (log once)
+
+function cleanFolderName(raw) {
+  const n = String(raw || "").replace(/[<>:"/\\|?*\x00-\x1f]/g, " ").replace(/\s+/g, " ").trim().replace(/[. ]+$/, "");
+  return n.slice(0, 60);
+}
+
+// The PC folder of a profile. Its name is chosen ONCE (from the profile's
+// name at launch, else the storageKey) and remembered in the profile dir,
+// so renaming the profile later never moves or splits the folder.
+function syncDirFor(storageKey, label) {
+  if (!SYNC_ROOT) return null;
+  const marker = path.join(PROFILE_ROOT, storageKey, ".scb-sync-folder");
+  let name = null;
+  try { name = fs.readFileSync(marker, "utf8").trim() || null; } catch { /* first time */ }
+  if (!name) {
+    const wanted = cleanFolderName(label) || storageKey;
+    name = wanted;
+    const owner = (n) => { try { return fs.readFileSync(path.join(SYNC_ROOT, n, ".scb-profile"), "utf8").trim(); } catch { return null; } };
+    const o = owner(name);
+    if (o && o !== storageKey) name = `${wanted} (${storageKey.slice(0, 6)})`;
+    try { fs.writeFileSync(marker, name + "\n"); } catch { /* retried next time */ }
+  }
+  const dir = path.join(SYNC_ROOT, name);
+  if (!dir.startsWith(SYNC_ROOT + path.sep)) return null;
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const own = path.join(dir, ".scb-profile");
+    if (!fs.existsSync(own)) fs.writeFileSync(own, storageKey + "\n");
+  } catch (e) {
+    return null;
+  }
+  return dir;
+}
+
+function syncSkip(name) {
+  return name.startsWith(".scb") || name.endsWith(".scbpart") || name.endsWith(".scbsync") ||
+    name.endsWith(".crdownload") || name.endsWith(".part") || name === "desktop.ini" || name === "Thumbs.db" ||
+    name === ".DS_Store" || name.startsWith("~$");
+}
+
+// rel path -> { dir, size, mtime }   (symlinks are not followed)
+async function syncWalk(root) {
+  const out = new Map();
+  const stack = [""];
+  while (stack.length) {
+    const rel = stack.pop();
+    let ents;
+    try { ents = await fs.promises.readdir(path.join(root, rel), { withFileTypes: true }); } catch { continue; }
+    for (const d of ents) {
+      if (syncSkip(d.name) || d.isSymbolicLink()) continue;
+      const r = rel ? rel + "/" + d.name : d.name;
+      if (d.isDirectory()) { out.set(r, { dir: true }); if (r.split("/").length < 20) stack.push(r); }
+      else if (d.isFile()) {
+        let st;
+        try { st = await fs.promises.stat(path.join(root, r)); } catch { continue; }
+        out.set(r, { dir: false, size: st.size, mtime: st.mtimeMs, atime: st.atimeMs });
+      }
+      if (out.size > SYNC_MAX_ENTRIES) throw new Error("too many files to sync (> " + SYNC_MAX_ENTRIES + ")");
+    }
+  }
+  return out;
+}
+
+function syncStable(prev, rel, cur) {
+  const p = prev && prev.get(rel);
+  return !!p && !p.dir && p.size === cur.size && p.mtime === cur.mtime;
+}
+
+async function syncCopy(fromRoot, toRoot, rel, meta, worldWritable) {
+  const src = path.join(fromRoot, rel);
+  const dst = path.join(toRoot, rel);
+  if (!dst.startsWith(toRoot + path.sep)) return;
+  await fs.promises.mkdir(path.dirname(dst), { recursive: true });
+  const tmp = dst + ".scbsync";
+  await fs.promises.copyFile(src, tmp);
+  await fs.promises.rename(tmp, dst);
+  const t = meta.mtime / 1000;
+  try { await fs.promises.utimes(dst, (meta.atime || meta.mtime) / 1000, t); } catch { /* best effort */ }
+  if (worldWritable) { try { await fs.promises.chmod(dst, 0o666); } catch { /* best effort */ } }
+}
+
+async function syncOnce(storageKey, label) {
+  if (!SYNC_ROOT || syncBusy.has(storageKey)) return;
+  syncBusy.add(storageKey);
+  try {
+    const A = ensureFilesDir(storageKey); // browser side
+    const B = syncDirFor(storageKey, label); // PC side
+    if (!B) throw new Error(`PC folder not available under ${SYNC_ROOT}`);
+    const [a, b] = await Promise.all([syncWalk(A), syncWalk(B)]);
+    const prev = syncSnap.get(storageKey) || { a: null, b: null };
+    // folders first (both ways)
+    for (const [rel, m] of a) if (m.dir && !b.has(rel)) await fs.promises.mkdir(path.join(B, rel), { recursive: true });
+    for (const [rel, m] of b) if (m.dir && !a.has(rel)) {
+      await fs.promises.mkdir(path.join(A, rel), { recursive: true });
+      try { await fs.promises.chmod(path.join(A, rel), 0o777); } catch { /* best effort */ }
+    }
+    // files
+    const rels = new Set([...a.keys(), ...b.keys()]);
+    for (const rel of rels) {
+      const ma = a.get(rel);
+      const mb = b.get(rel);
+      if ((ma && ma.dir) || (mb && mb.dir)) continue;
+      if (ma && !mb) { if (syncStable(prev.a, rel, ma)) await syncCopy(A, B, rel, ma, false); continue; }
+      if (mb && !ma) { if (syncStable(prev.b, rel, mb)) await syncCopy(B, A, rel, mb, true); continue; }
+      if (ma.size === mb.size && Math.abs(ma.mtime - mb.mtime) < 2000) continue; // same
+      if (ma.mtime > mb.mtime) { if (syncStable(prev.a, rel, ma)) await syncCopy(A, B, rel, ma, false); }
+      else if (syncStable(prev.b, rel, mb)) await syncCopy(B, A, rel, mb, true);
+    }
+    // remember what we saw (re-walk is not needed: copies made this round
+    // got the source's mtime, so next round sees them as "same")
+    syncSnap.set(storageKey, { a, b });
+    syncLastErr.delete(storageKey);
+  } catch (e) {
+    const msg = (e && e.message) || String(e);
+    if (syncLastErr.get(storageKey) !== msg) {
+      console.error(`[sync] ${storageKey}: ${msg}`);
+      syncLastErr.set(storageKey, msg);
+    }
+  } finally {
+    syncBusy.delete(storageKey);
+  }
+}
+
+if (SYNC_ROOT) {
+  console.log(`[sync] Files <-> PC folder sync ON: ${SYNC_ROOT} (every ${SYNC_INTERVAL_MS} ms, live profiles only)`);
+  setInterval(() => {
+    const seen = new Set();
+    for (const s of sessions.values()) {
+      if (!s.storageKey || seen.has(s.storageKey)) continue;
+      seen.add(s.storageKey);
+      syncOnce(s.storageKey, s.label).catch(() => { /* logged inside */ });
+    }
+  }, SYNC_INTERVAL_MS).unref();
+}
+
+// Chrome's download folder -> the profile's Files folder, so downloads
+// (e.g. finished videos) land where the sync and the Files manager see
+// them. Only an EXISTING Preferences file is touched (a brand-new profile
+// keeps Chrome's defaults — creating the file as root would lock Chrome
+// out of it), and only when the user has not picked another folder.
+function setChromeDownloadDir(profileDir) {
+  const pref = path.join(profileDir, "chromium", "Default", "Preferences");
+  let data;
+  try { data = JSON.parse(fs.readFileSync(pref, "utf8")); } catch { return; }
+  if (!data || typeof data !== "object") return;
+  const dl = (data.download && typeof data.download === "object") ? data.download : {};
+  const cur = typeof dl.default_directory === "string" ? dl.default_directory : "";
+  if (cur && !/\/Downloads\/?$/.test(cur) && cur !== "/profile/Files") return; // user's own choice
+  if (cur === "/profile/Files" && dl.prompt_for_download === false) return;
+  dl.default_directory = "/profile/Files";
+  dl.prompt_for_download = false;
+  data.download = dl;
+  const sv = (data.savefile && typeof data.savefile === "object") ? data.savefile : {};
+  sv.default_directory = "/profile/Files";
+  data.savefile = sv;
+  try { fs.writeFileSync(pref, JSON.stringify(data)); } catch (e) { console.error("[files] download folder not set: " + ((e && e.message) || e)); }
+}
 
 // --- stream gate ------------------------------------------------------------
 function streamCookieHashFrom(req) {
