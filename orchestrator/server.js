@@ -1207,10 +1207,32 @@ function filesList(root, rel) {
 function filesUpload(req, root, q) {
   return new Promise((resolve, reject) => {
     try {
-      const dir = resolveInside(root, q.get("p"), true);
-      if (!fs.statSync(dir.full).isDirectory()) throw filesErr(400, "not_a_folder", "Ye folder nahi hai.");
-      const name = sanitizeFileName(q.get("name"));
-      if (!name || name.endsWith(".scbpart")) throw filesErr(400, "bad_name", "File ka naam ghalat hai.");
+      const base = resolveInside(root, q.get("p"), true);
+      if (!fs.statSync(base.full).isDirectory()) throw filesErr(400, "not_a_folder", "Ye folder nahi hai.");
+      // Folder uploads (v22.3): "name" may carry a relative path such as
+      // "MyFolder/sub/file.txt". Every part is cleaned on its own ("..",
+      // "." and empty parts are refused) and the folders are created
+      // inside the target, never outside it (resolveInside again).
+      const segs = String(q.get("name") || "").replace(/\\/g, "/").split("/").filter((x) => x !== "");
+      if (!segs.length || segs.length > 32) throw filesErr(400, "bad_name", "File ka naam ghalat hai.");
+      const clean = segs.map((x) => sanitizeFileName(x));
+      if (clean.some((x) => !x)) throw filesErr(400, "bad_name", "File ka naam ghalat hai.");
+      const name = clean.pop();
+      if (name.endsWith(".scbpart")) throw filesErr(400, "bad_name", "File ka naam ghalat hai.");
+      let dir = base;
+      if (clean.length) {
+        dir = resolveInside(root, path.posix.join(base.rel, ...clean), false);
+        let cur = base.full;
+        for (const seg of clean) {
+          cur = path.join(cur, seg);
+          if (!fs.existsSync(cur)) {
+            fs.mkdirSync(cur);
+            try { fs.chmodSync(cur, 0o777); } catch { /* best effort */ }
+          }
+        }
+        dir = resolveInside(root, path.posix.join(base.rel, ...clean), true);
+        if (!fs.statSync(dir.full).isDirectory()) throw filesErr(400, "not_a_folder", "Is naam ki file pehle se hai.");
+      }
       const offset = Number(q.get("offset") || 0);
       const total = Number(q.get("total") || 0);
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(total) || total < 0) throw filesErr(400, "bad_range");
@@ -1382,13 +1404,14 @@ Cloud Chrome ke andar ye <b>Home → Files</b> mein milta hai (file picker mein 
 <span id="free"></span></p>
 <div class="bar">
 <label class="btn p">⬆ Upload files<input id="up" type="file" multiple style="display:none"></label>
+<label class="btn p">📁 Upload folder<input id="upd" type="file" webkitdirectory directory multiple style="display:none"></label>
 <button class="btn" id="mk">+ Naya folder</button>
 <button class="btn" id="rf">↻ Refresh</button>
 </div>
 <div class="crumbs" id="crumbs"></div>
 <div id="msg"></div>
 <div class="card" id="card"><table><thead><tr><th>Naam</th><th class="r">Size</th><th class="r">Tareekh</th><th class="r"></th></tr></thead><tbody id="rows"></tbody></table></div>
-<p class="sub" style="margin-top:14px">Tip: files ko is box par drag &amp; drop bhi kar sakte ho. Extension ke liye: .zip upload karo → "Unzip" dabao → Chrome mein <i>Load unpacked</i> → Home → Files → wo folder chuno.</p>
+<p class="sub" style="margin-top:14px">Tip: files ya pura folder is box par drag &amp; drop bhi kar sakte ho. Extension ke liye: extension ka pura folder "Upload folder" se daalo (ya .zip daal kar "Unzip" dabao) → Chrome mein <i>Load unpacked</i> → Home → Files → wo folder chuno.</p>
 </div>
 <script>
 (function(){
@@ -1417,21 +1440,31 @@ document.addEventListener("click",function(ev){var t=ev.target.closest("[data-p]
  if(t.hasAttribute("data-del")){if(!confirm('"'+t.getAttribute("data-name")+'" hamesha ke liye delete karna hai? (PC se bhi mit jayegi)'))return;
   api("delete",{p:t.getAttribute("data-del")},{method:"POST"}).then(function(){load(cur)}).catch(function(e){msg("⚠ "+esc(e.message))});return}
  if(t.hasAttribute("data-unzip")){msg("Unzip ho raha hai…");api("unzip",{p:t.getAttribute("data-unzip")},{method:"POST"}).then(function(d){msg("✔ Folder ban gaya: <b>"+esc(d.folder)+"</b>");load(cur,1)}).catch(function(e){msg("⚠ "+esc(e.message))})}});
-function uploadOne(file,i,n){var off=0;var dir=cur;
+function uploadOne(it,i,n){var off=0;var dir=cur;var file=it.file;var rel=it.rel||file.name;
  function next(){var end=Math.min(off+CHUNK,file.size);var blob=file.slice(off,end);
-  return api("upload",{p:dir,name:file.name,offset:off,total:file.size},{method:"POST",body:blob}).then(function(d){off=end;
-   var pct=file.size?Math.round(off*100/file.size):100;msg("Upload ("+(i+1)+"/"+n+"): "+esc(file.name)+" — "+pct+"%<div class=prog><div style='width:"+pct+"%'></div></div>");
+  return api("upload",{p:dir,name:rel,offset:off,total:file.size},{method:"POST",body:blob}).then(function(d){off=end;
+   var pct=file.size?Math.round(off*100/file.size):100;msg("Upload ("+(i+1)+"/"+n+"): "+esc(rel)+" — "+pct+"%<div class=prog><div style='width:"+pct+"%'></div></div>");
    if(off<file.size)return next();return d})}
  return next()}
-function uploadAll(list){var files=Array.prototype.slice.call(list);if(!files.length)return;var i=0;
- (function step(){if(i>=files.length){msg("✔ "+files.length+" file(s) upload ho gayi.");load(cur,1);return}
-  uploadOne(files[i],i,files.length).then(function(){i++;step()}).catch(function(e){msg("⚠ "+esc(files[i].name)+": "+esc(e.message));load(cur,1)})})()}
-$("up").onchange=function(){uploadAll(this.files);this.value=""};
+function uploadAll(items){if(!items.length)return;var i=0;
+ (function step(){if(i>=items.length){msg("✔ "+items.length+" file(s) upload ho gayi.");load(cur,1);return}
+  uploadOne(items[i],i,items.length).then(function(){i++;step()}).catch(function(e){msg("⚠ "+esc(items[i].rel||items[i].file.name)+": "+esc(e.message));load(cur,1)})})()}
+function fromList(list){return Array.prototype.slice.call(list).map(function(f){return{file:f,rel:f.webkitRelativePath||f.name}})}
+$("up").onchange=function(){uploadAll(fromList(this.files));this.value=""};
+$("upd").onchange=function(){uploadAll(fromList(this.files));this.value=""};
+function walkEntry(entry,prefix,out){return new Promise(function(res){
+ if(entry.isFile){entry.file(function(f){out.push({file:f,rel:prefix+f.name});res()},function(){res()})}
+ else if(entry.isDirectory){var rd=entry.createReader();var all=[];
+  (function more(){rd.readEntries(function(ents){if(!ents.length){Promise.all(all.map(function(en){return walkEntry(en,prefix+entry.name+"/",out)})).then(function(){res()})}else{all=all.concat(Array.prototype.slice.call(ents));more()}},function(){res()})})()}
+ else res()})}
 $("mk").onclick=function(){var n=prompt("Naye folder ka naam:");if(!n)return;api("mkdir",{p:cur,name:n},{method:"POST"}).then(function(){load(cur)}).catch(function(e){msg("⚠ "+esc(e.message))})};
 $("rf").onclick=function(){load(cur)};
 var card=$("card");["dragenter","dragover"].forEach(function(t){card.addEventListener(t,function(e){e.preventDefault();card.classList.add("drop")})});
 ["dragleave","drop"].forEach(function(t){card.addEventListener(t,function(e){e.preventDefault();card.classList.remove("drop")})});
-card.addEventListener("drop",function(e){if(e.dataTransfer&&e.dataTransfer.files)uploadAll(e.dataTransfer.files)});
+card.addEventListener("drop",function(e){var dt=e.dataTransfer;if(!dt)return;
+ var ents=dt.items?Array.prototype.slice.call(dt.items).map(function(x){return x.webkitGetAsEntry?x.webkitGetAsEntry():null}).filter(Boolean):[];
+ if(!ents.length){uploadAll(fromList(dt.files||[]));return}
+ var out=[];msg("Files gin rahe hain…");Promise.all(ents.map(function(en){return walkEntry(en,"",out)})).then(function(){uploadAll(out)})});
 load("");
 })();
 </script></body></html>`;
