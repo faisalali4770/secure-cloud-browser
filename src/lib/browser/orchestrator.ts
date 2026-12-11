@@ -36,6 +36,9 @@ export interface LaunchRequest {
   viewportHeight: number;
   viewOnly: boolean; // view-only shares: no input, no clipboard, no downloads
   browser?: string; // per-profile engine: "chromium" | "firefox" (orchestrator picks the image)
+  // v23 host: the profile's name, used ONCE to name its synced PC folder
+  // (e.g. E:\SCB-Files\youtube). Older hosts ignore it.
+  label?: string;
   // Session lock (v19 orchestrator): force explicitly replaces a live
   // stream-connected session; mode "attach" explicitly joins it. Older
   // orchestrators ignore both fields.
