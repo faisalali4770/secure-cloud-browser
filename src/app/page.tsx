@@ -1,145 +1,121 @@
+// Home page — 2026-12 redesign. The floating windows on the right are an
+// ILLUSTRATION of what the dashboard looks like (one browser per job),
+// not live data.
+
 const features = [
   {
-    title: "Persistent profiles",
-    desc: "Cookies and sign-ins survive stop/start, so you don't log in again every visit.",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7v5l3 2" />
-      </svg>
-    )
+    title: "Stays signed in",
+    desc: "Stop a browser tonight, start it tomorrow. Cookies and tabs are saved in that profile on your PC."
   },
   {
-    title: "Password-free sharing",
-    desc: "View-only or interactive access, with an expiry and instant revoke.",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <circle cx="6" cy="12" r="3" />
-        <circle cx="18" cy="6" r="3" />
-        <circle cx="18" cy="18" r="3" />
-        <path d="M8.6 10.6l6.8-3.2M8.6 13.4l6.8 3.2" />
-      </svg>
-    )
+    title: "Files go both ways",
+    desc: "Drop an image in your PC folder and pick it in the browser. Downloads land back on your drive on their own."
   },
   {
-    title: "Isolated containers",
-    desc: "One locked-down browser container per profile, with strict resource limits.",
-    icon: (
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
-        <path d="M9 12l2 2 4-4" />
-      </svg>
-    )
+    title: "One profile per job",
+    desc: "Up to 10 separate Chromes, so your shop accounts never mix with your video accounts."
   }
 ];
 
-const steps = [
-  ["Create your profile", "Launch a cloud browser and sign in to your own websites once."],
-  ["Pick up where you left off", "Reconnect later from any device — cookies and sessions persist across stop/start."],
-  ["Share the browser, not the password", "Grant view-only or interactive access with an expiry and instant revoke."]
-];
+function WinBar({ address }: { address: string }) {
+  return (
+    <div className="win-bar">
+      <span className="win-dot bg-[#FF7A85]" />
+      <span className="win-dot bg-[#FFC764]" />
+      <span className="win-dot bg-[#4FE3B5]" />
+      <span className="ml-2 truncate text-xs text-[#8F99B5]">{address}</span>
+    </div>
+  );
+}
 
 export default function LandingPage() {
   return (
-    <section className="space-y-20 pb-6">
+    <section className="space-y-24 pb-6">
       {/* Hero */}
-      <div className="bg-dots relative space-y-7 pt-8 text-center">
-        <span className="glass inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium text-zinc-300">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          Persistent cloud browser · Password-free sharing
-        </span>
-        <h1 className="mx-auto max-w-3xl text-5xl font-extrabold leading-[1.05] tracking-tight sm:text-6xl">
-          Your browser, in the cloud. <span className="text-gradient">Persistent and shareable</span> — without sharing passwords.
-        </h1>
-        <p className="mx-auto max-w-2xl text-lg text-zinc-400">
-          Launch a real cloud Chrome, sign in to your own websites once, and reconnect later
-          from any device. Grant a trusted teammate time-limited access to the browser —
-          never to your passwords, cookies, or account credentials.
-        </p>
-        <div className="flex flex-wrap justify-center gap-3 pt-1">
-          <a href="/register" className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-7 py-3 font-semibold text-white shadow-xl shadow-indigo-500/30 transition hover:opacity-90">
-            Get started
-          </a>
-          <a href="/dashboard" className="glass rounded-full px-7 py-3 font-semibold text-zinc-100 transition hover:bg-white/10">
-            Open dashboard
-          </a>
-        </div>
-      </div>
-
-      {/* Browser mockup (illustration) */}
-      <div className="glass mx-auto max-w-4xl rounded-3xl p-2 shadow-2xl shadow-black/50">
-        <div className="overflow-hidden rounded-2xl bg-zinc-900/90">
-          <div className="flex items-center gap-3 border-b border-white/5 px-4 py-3">
-            <span className="flex gap-1.5">
-              <span className="h-3 w-3 rounded-full bg-rose-400/80" />
-              <span className="h-3 w-3 rounded-full bg-amber-300/80" />
-              <span className="h-3 w-3 rounded-full bg-emerald-400/80" />
-            </span>
-            <span className="mx-auto flex items-center gap-2 rounded-full bg-white/5 px-4 py-1 text-xs text-zinc-400">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
-              your-browser.cloud
-            </span>
-            <span className="w-10" />
+      <div className="flex flex-wrap items-center gap-12 pt-6">
+        <div className="min-w-0 flex-[1_1_440px] space-y-7">
+          <span className="inline-flex items-center gap-2.5 rounded-full bg-[#4FE3B5]/10 px-3.5 py-2 text-sm font-medium text-[#7DEBC8]">
+            <span className="h-2 w-2 rounded-full bg-[#4FE3B5]" />
+            Your PC is the server
+          </span>
+          <h1 className="text-5xl font-extrabold leading-[0.98] tracking-[-0.035em] sm:text-6xl lg:text-7xl">
+            A browser for every job, open from anywhere.
+          </h1>
+          <p className="max-w-xl text-lg leading-relaxed text-[#B7C0D8]">
+            Keep a separate Chrome for YouTube, Amazon, eBay and your AI tools. Each one stays signed in,
+            runs on your own PC, and shares a folder with your drive.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <a href="/dashboard" className="btn btn-primary px-7 py-4 text-base">Open my browsers</a>
+            <a href="/register" className="btn btn-ghost px-7 py-4 text-base">Create account</a>
           </div>
-          <div className="grid gap-3 p-5 sm:grid-cols-3">
-            {["Browser profile", "Browser profile", "Browser profile"].map((t, i) => (
-              <div key={i} className="rounded-2xl border border-white/5 bg-white/[0.03] p-4">
-                <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500/40 to-cyan-400/30 text-indigo-200">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 4 5.7 4 9s-1.5 6.4-4 9c-2.5-2.6-4-5.7-4-9s1.5-6.4 4-9z" /></svg>
-                </div>
-                <p className="text-sm font-medium text-zinc-200">{t}</p>
-                <p className="mt-1 text-xs text-zinc-500">Persistent session · signed in once</p>
-                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/5">
-                  <div className="h-full w-2/3 rounded-full bg-gradient-to-r from-indigo-400 to-cyan-300" />
-                </div>
+        </div>
+
+        {/* Floating windows (illustration) */}
+        <div aria-hidden="true" className="relative h-[520px] min-w-0 flex-[1_1_520px] max-sm:hidden">
+          <div className="float-b win absolute left-0 top-10 w-[290px]">
+            <WinBar address="studio.youtube.com" />
+            <div className="space-y-3 p-4">
+              <div className="h-28 rounded-xl bg-gradient-to-br from-[#3A1D2E] to-[#5B2135]" />
+              <div className="flex items-center justify-between">
+                <span className="font-semibold">YouTube</span>
+                <span className="text-xs text-[#7DEBC8]">Signed in</span>
               </div>
-            ))}
+            </div>
+          </div>
+
+          <div className="float-a win absolute right-2 top-0 w-[310px]">
+            <WinBar address="flow.google.com" />
+            <div className="space-y-3 p-4">
+              <div className="grid grid-cols-3 gap-2">
+                <div className="h-16 rounded-lg bg-[#26345E]" />
+                <div className="h-16 rounded-lg bg-[#2E2A5E]" />
+                <div className="h-16 rounded-lg bg-[#1F4552]" />
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="font-semibold">Google Flow</span>
+                <span className="text-xs text-[#7DEBC8]">Running</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="float-c win absolute left-36 top-[290px] w-[280px]">
+            <WinBar address="ebay.com" />
+            <div className="flex items-center justify-between p-4">
+              <span className="font-semibold">Ebay</span>
+              <span className="text-xs text-[#AEB6CC]">Stopped, logins kept</span>
+            </div>
+          </div>
+
+          <div className="float-a absolute right-6 top-[400px] w-[250px] rounded-2xl bg-[#EEF1FA] p-4 text-[#0D1220] shadow-[0_24px_50px_rgba(3,6,15,0.5)]">
+            <div className="flex items-center gap-2.5 text-sm font-semibold">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12a9 9 0 0 1-15.5 6.2M3 12A9 9 0 0 1 18.5 5.8" />
+                <path d="M18 2v4h-4M6 22v-4h4" />
+              </svg>
+              Files in sync
+            </div>
+            <p className="mt-2 text-[13px] leading-relaxed text-[#3C4663]">PC folder and browser share the same files.</p>
           </div>
         </div>
-      </div>
-
-      {/* Honest notice — same words, modern dress */}
-      <div className="mx-auto flex max-w-4xl gap-3 rounded-3xl border border-amber-300/20 bg-amber-400/[0.07] p-5 text-sm text-amber-200">
-        <svg className="mt-0.5 shrink-0" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M12 3l10 17H2L12 3z" />
-          <path d="M12 10v4M12 17.5v.5" />
-        </svg>
-        <p>
-          <strong>Please know before you start:</strong> some websites (including Facebook, Google and
-          Instagram) may challenge or block sign-ins from cloud servers, ask for extra verification,
-          or expire sessions. We never bypass CAPTCHAs, MFA or website security checks, and session
-          persistence is best-effort — never guaranteed.
-        </p>
       </div>
 
       {/* Features */}
-      <ul className="grid gap-4 sm:grid-cols-3">
+      <ul className="grid gap-10 sm:grid-cols-3">
         {features.map((f) => (
-          <li key={f.title} className="glass group rounded-3xl p-6 transition hover:bg-white/[0.07]">
-            <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white shadow-lg shadow-indigo-500/25">
-              {f.icon}
-            </div>
-            <h2 className="font-semibold text-white">{f.title}</h2>
-            <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{f.desc}</p>
+          <li key={f.title} className="space-y-3 border-t border-[#26304D] pt-6">
+            <h2 className="text-2xl font-bold">{f.title}</h2>
+            <p className="leading-relaxed text-[#B7C0D8]">{f.desc}</p>
           </li>
         ))}
       </ul>
 
-      {/* How it works */}
-      <div className="space-y-8">
-        <h2 className="text-center text-3xl font-bold tracking-tight">How it <span className="text-gradient">works</span></h2>
-        <ol className="grid gap-4 sm:grid-cols-3">
-          {steps.map(([t, d], i) => (
-            <li key={t} className="glass rounded-3xl p-6">
-              <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-400 text-sm font-bold text-white shadow-lg shadow-indigo-500/25">
-                {i + 1}
-              </span>
-              <h3 className="mt-4 font-semibold text-white">{t}</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">{d}</p>
-            </li>
-          ))}
-        </ol>
-      </div>
+      {/* Honest notice */}
+      <p className="max-w-3xl text-sm leading-relaxed text-[#8F99B5]">
+        Some websites (including Facebook, Google and Instagram) may ask for extra verification when you sign in
+        from a new device, or end a session on their side. We never bypass CAPTCHAs, two-step checks or other
+        website security, and staying signed in is best-effort.
+      </p>
     </section>
   );
 }

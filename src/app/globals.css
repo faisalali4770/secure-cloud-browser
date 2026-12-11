@@ -2,37 +2,199 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Secure Cloud Browser — "night desk" look (2026-12 redesign).
+   Ink #0D1220 ground, window panels #151C30, text #EEF1FA, sky #6FA8FF
+   for the main action, mint #4FE3B5 for "running / online", lilac
+   #B59CFF for the person. Headings: Bricolage Grotesque; text: DM Sans. */
+
 @layer base {
   html {
     scroll-behavior: smooth;
   }
   body {
-    @apply bg-[#05070d] text-zinc-100 antialiased;
+    background:
+      radial-gradient(1100px 560px at 85% -8%, #1b2a55 0%, rgba(13, 18, 32, 0) 62%),
+      #0d1220;
+    color: #eef1fa;
+    font-family: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: "Bricolage Grotesque", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+    letter-spacing: -0.02em;
   }
   ::selection {
-    background: rgba(99, 102, 241, 0.45);
+    background: rgba(111, 168, 255, 0.45);
     color: #fff;
+  }
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  label:focus-within {
+    outline: 2px solid #6fa8ff;
+    outline-offset: 3px;
   }
 }
 
-/* Gradient headline text */
+.font-display {
+  font-family: "Bricolage Grotesque", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* Kept for old markup: no gradient text any more, just the sky tint. */
 .text-gradient {
-  background-image: linear-gradient(92deg, #818cf8 0%, #c084fc 48%, #22d3ee 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #9cc2ff;
 }
 
-/* Frosted glass panel */
+/* Panels */
 .glass {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: #131a2c;
+  border: 1px solid #232d4a;
+  box-shadow: 0 18px 40px rgba(3, 6, 15, 0.35);
 }
 
-/* Soft dotted backdrop used behind the hero */
-.bg-dots {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
-  background-size: 22px 22px;
+/* A profile shown as a small browser window */
+.win {
+  background: #151c30;
+  border: 1px solid #26304d;
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 18px 40px rgba(3, 6, 15, 0.4);
+  display: flex;
+  flex-direction: column;
+}
+.win.is-running {
+  border-color: #2f4f6e;
+}
+.win-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #222b45;
+  min-width: 0;
+}
+.win-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  cursor: pointer;
+}
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.btn-primary {
+  background: #6fa8ff;
+  color: #0d1220;
+}
+.btn-primary:hover:not(:disabled) {
+  background: #8dbbff;
+}
+.btn-light {
+  background: #eef1fa;
+  color: #0d1220;
+}
+.btn-light:hover:not(:disabled) {
+  background: #ffffff;
+}
+.btn-ghost {
+  background: transparent;
+  color: #eef1fa;
+  border: 1px solid #2a3557;
+}
+.btn-ghost:hover:not(:disabled) {
+  background: #1a2238;
+}
+.btn-danger {
+  background: transparent;
+  color: #ff9aa3;
+  border: 1px solid rgba(255, 122, 133, 0.35);
+}
+.btn-danger:hover:not(:disabled) {
+  background: rgba(255, 122, 133, 0.1);
+}
+.btn-solid-danger {
+  background: #ff7a85;
+  color: #0d1220;
+}
+.btn-solid-danger:hover:not(:disabled) {
+  background: #ff96a0;
+}
+
+/* Text fields */
+.field {
+  border-radius: 12px;
+  border: 1px solid #2a3557;
+  background: #0f1628;
+  color: #eef1fa;
+  padding: 10px 14px;
+  min-height: 44px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+.field::placeholder {
+  color: #7c86a3;
+}
+.field:focus {
+  border-color: #6fa8ff;
+}
+
+/* Gentle floating, only where something should feel alive */
+@keyframes scb-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-12px);
+  }
+}
+@keyframes scb-bob-tilt {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(10px) rotate(-1deg);
+  }
+}
+.float-a {
+  animation: scb-bob 7s ease-in-out infinite;
+}
+.float-b {
+  animation: scb-bob-tilt 8.5s ease-in-out infinite;
+}
+.float-c {
+  animation: scb-bob 9s ease-in-out infinite 1s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .float-a,
+  .float-b,
+  .float-c {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
 }
