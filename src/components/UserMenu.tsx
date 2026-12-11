@@ -53,7 +53,7 @@ export default function UserMenu({ name, email }: { name: string; email: string 
         aria-expanded={open}
         className="flex items-center gap-2.5 rounded-full border border-white/10 bg-white/5 py-1.5 pl-1.5 pr-3 transition hover:bg-white/10"
       >
-        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 via-violet-500 to-cyan-400 text-xs font-bold text-white shadow-md shadow-indigo-500/30">
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#B59CFF] text-xs font-bold text-[#0D1220]">
           {initialsOf(name)}
         </span>
         <span className="hidden max-w-[10rem] truncate font-medium text-zinc-100 md:block">{name}</span>
@@ -63,7 +63,7 @@ export default function UserMenu({ name, email }: { name: string; email: string 
       </button>
 
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-white/10 bg-[#0b0f1a]/95 shadow-2xl shadow-black/50 backdrop-blur-xl">
+        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-64 overflow-hidden rounded-2xl border border-white/10 bg-[#131A2C]/95 shadow-2xl shadow-black/50 backdrop-blur-xl">
           <div className="border-b border-white/5 px-4 py-3.5">
             <p className="truncate font-medium text-white">{name}</p>
             <p className="truncate text-sm text-zinc-400">{email}</p>

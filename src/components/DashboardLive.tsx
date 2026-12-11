@@ -64,7 +64,6 @@ export default function DashboardLive() {
           <path d="M6.5 6.5h.01M9.5 6.5h.01" />
         </svg>
       ),
-      chip: "from-indigo-500 to-violet-500 shadow-indigo-500/30",
     },
     {
       title: "Active sessions",
@@ -80,7 +79,6 @@ export default function DashboardLive() {
           <path d="M10 8.5v7l6-3.5z" />
         </svg>
       ),
-      chip: "from-emerald-500 to-teal-400 shadow-emerald-500/30",
     },
     {
       title: "Shared with me",
@@ -93,7 +91,6 @@ export default function DashboardLive() {
           <path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M21.5 20c-.5-2-1.7-3.5-3.5-4.3" />
         </svg>
       ),
-      chip: "from-fuchsia-500 to-pink-500 shadow-fuchsia-500/30",
     },
     {
       title: "Pending invitations",
@@ -105,7 +102,6 @@ export default function DashboardLive() {
           <path d="m3 7 9 6 9-6" />
         </svg>
       ),
-      chip: "from-amber-500 to-orange-400 shadow-amber-500/30",
     },
   ];
 
@@ -118,17 +114,34 @@ export default function DashboardLive() {
           as the panel above; sharing cards remain honest placeholders. */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((c) => (
-          <div key={c.title} className="glass group rounded-3xl p-5 transition duration-300 hover:-translate-y-0.5 hover:bg-white/[0.07]">
+          <div key={c.title} className="glass rounded-2xl p-5">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-zinc-400">{c.title}</p>
-              <span className={`flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br shadow-lg ${c.chip}`}>{c.icon}</span>
+              <p className="text-sm text-[#B7C0D8]">{c.title}</p>
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#1E2A47]">{c.icon}</span>
             </div>
-            <p className="mt-3 bg-gradient-to-b from-white to-zinc-400 bg-clip-text text-4xl font-extrabold tracking-tight text-transparent">{c.value}</p>
-            <p className="mt-1.5 text-xs text-zinc-500">{c.note}</p>
+            <p className="font-display mt-3 text-4xl font-extrabold text-white">{c.value}</p>
+            <p className="mt-1.5 text-xs text-[#8F99B5]">{c.note}</p>
           </div>
         ))}
       </div>
 
+      {/* Floating host status (real data from the same status fetch). */}
+      {status && (
+        <div
+          role="status"
+          className="float-c fixed bottom-5 right-5 z-40 flex max-w-[calc(100%-2.5rem)] items-center gap-3 rounded-2xl bg-[#EEF1FA] px-4 py-3 text-[#0D1220] shadow-[0_24px_60px_rgba(3,6,15,0.6)]"
+        >
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${status.hostOnline ? "bg-[#14A37F]" : "bg-[#D93A4A]"}`} />
+          <span className="text-sm font-semibold">
+            {status.hostOnline ? "PC online" : "PC offline"}
+            <span className="font-normal text-[#3C4663]">
+              {status.hostOnline
+                ? `, ${runningProfiles.length} of ${profiles.length} browsers running`
+                : ", start the host on your PC"}
+            </span>
+          </span>
+        </div>
+      )}
     </>
   );
 }

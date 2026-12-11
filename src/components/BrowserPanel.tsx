@@ -504,7 +504,7 @@ export default function BrowserPanel({
   const pill = !status
     ? { text: "checking…", cls: "border-white/10 bg-white/5 text-zinc-400", dot: "bg-zinc-400" }
     : hostReady
-      ? { text: "PC online — ready", cls: "border-amber-400/20 bg-amber-400/10 text-amber-300", dot: "bg-amber-400" }
+      ? { text: "PC online", cls: "border-[#4FE3B5]/25 bg-[#4FE3B5]/10 text-[#7DEBC8]", dot: "bg-[#4FE3B5]" }
       : { text: "PC offline", cls: "border-rose-400/20 bg-rose-400/10 text-rose-300", dot: "bg-rose-400" };
 
   // Last-seen: only when the host is offline and the server sent the field
@@ -545,14 +545,14 @@ export default function BrowserPanel({
     <div className="glass rounded-3xl p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-400 shadow-lg shadow-indigo-500/25">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E2A47]">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="3" y="4" width="18" height="16" rx="2" />
               <path d="M3 9h18" />
               <path d="M6.5 6.5h.01M9.5 6.5h.01" />
             </svg>
           </span>
-          <h2 className="font-semibold text-white">Your cloud browser</h2>
+          <h2 className="text-xl font-bold text-white">Your cloud browser</h2>
         </div>
         <span className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${pill.cls}`}>
           <span className={`h-2 w-2 rounded-full ${pill.dot}`} />
@@ -569,11 +569,18 @@ export default function BrowserPanel({
       )}
       {msg && <p className="mt-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-200">{msg}</p>}
 
-      <div className="mt-4 space-y-3">
+      <div className="mt-6 grid gap-5 lg:grid-cols-2">
         {profiles.map((p) => (
-          <div key={p.id} className="rounded-2xl border border-white/10 bg-white/5 p-4 shadow-lg shadow-black/20">
+          <div key={p.id} className={`win ${p.running ? "is-running" : ""}`}>
+            <div className="win-bar">
+              <span className="win-dot bg-[#FF7A85]" />
+              <span className="win-dot bg-[#FFC764]" />
+              <span className="win-dot bg-[#4FE3B5]" />
+              <span className="ml-2 truncate text-xs text-[#8F99B5]">{`E:\\SCB-Files\\${p.name}`}</span>
+            </div>
+            <div className="flex flex-1 flex-col p-5">
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="font-semibold text-zinc-100">{p.name}</span>
+              <span className="font-display text-2xl font-bold text-white">{p.name}</span>
               <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${p.browser === "firefox" ? "border-orange-400/30 bg-orange-400/10 text-orange-300" : "border-sky-400/30 bg-sky-400/10 text-sky-300"}`}>
                 {p.browser === "firefox" ? "Firefox" : "Google Chrome"}
               </span>
@@ -595,10 +602,10 @@ export default function BrowserPanel({
               <div className="mt-3 rounded-xl border border-rose-400/20 bg-rose-400/5 px-4 py-3">
                 <p className="text-sm leading-relaxed text-rose-200">Delete this profile? Its saved logins and data will be removed from the site.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button onClick={() => deleteProfile(p.id)} disabled={busy} className="rounded-full bg-rose-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-rose-500/25 transition hover:opacity-90 disabled:opacity-50">
+                  <button onClick={() => deleteProfile(p.id)} disabled={busy} className="btn btn-solid-danger disabled:opacity-50">
                     {busy ? "Working…" : "Yes, delete"}
                   </button>
-                  <button onClick={() => setDeletingId(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                  <button onClick={() => setDeletingId(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                     Cancel
                   </button>
                 </div>
@@ -611,12 +618,12 @@ export default function BrowserPanel({
                     onChange={(e) => setEditName(e.target.value)}
                     placeholder="Profile name (e.g. Work)"
                     maxLength={40}
-                    className="min-w-48 flex-1 rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-indigo-400/50"
+                    className="field min-w-48 flex-1"
                   />
                   <select
                     value={editBrowser}
                     onChange={(e) => setEditBrowser(e.target.value)}
-                    className="rounded-full border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm text-white outline-none focus:border-indigo-400/50"
+                    className="field"
                   >
                     <option value="chromium">Google Chrome</option>
                     <option value="firefox">Firefox</option>
@@ -627,13 +634,13 @@ export default function BrowserPanel({
                   onChange={(e) => setEditDescription(e.target.value)}
                   placeholder="Ye profile kis kaam ke liye hai (optional)"
                   maxLength={200}
-                  className="mt-3 w-full rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-indigo-400/50"
+                  className="field mt-3 w-full"
                 />
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button onClick={() => saveEdit(p.id)} disabled={busy || !editName.trim()} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+                  <button onClick={() => saveEdit(p.id)} disabled={busy || !editName.trim()} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-40">
                     {busy ? "Working…" : "Save"}
                   </button>
-                  <button onClick={() => setEditingId(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                  <button onClick={() => setEditingId(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                     Cancel
                   </button>
                 </div>
@@ -642,23 +649,23 @@ export default function BrowserPanel({
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {p.running ? (
                   <>
-                    <button onClick={() => startProfile(p.id)} disabled={busy} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:opacity-50">
+                    <button onClick={() => startProfile(p.id)} disabled={busy} className="btn btn-light">
                       {busy ? "Working…" : "Open browser"}
                     </button>
-                    <button onClick={() => stopProfile(p.id)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                    <button onClick={() => stopProfile(p.id)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                       Stop browser
                     </button>
                   </>
                 ) : (
-                  <button onClick={() => startProfile(p.id)} disabled={busy || !hostReady} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" title={hostReady ? "Start your cloud browser" : "Available when your browser host is online"}>
-                    {busy ? "Starting…" : "▶ Start browser"}
+                  <button onClick={() => startProfile(p.id)} disabled={busy || !hostReady} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-40" title={hostReady ? "Start your cloud browser" : "Available when your browser host is online"}>
+                    {busy ? "Starting…" : "Start browser"}
                   </button>
                 )}
                 <div className="ml-auto flex flex-wrap gap-2">
-                  <button onClick={() => beginEdit(p)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                  <button onClick={() => beginEdit(p)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                     Edit
                   </button>
-                  <button onClick={() => beginDelete(p.id)} disabled={busy} className="rounded-full border border-rose-400/30 bg-rose-400/5 px-4 py-2 text-sm font-medium text-rose-300 transition hover:bg-rose-400/10 disabled:opacity-50">
+                  <button onClick={() => beginDelete(p.id)} disabled={busy} className="btn btn-danger disabled:opacity-50">
                     Delete
                   </button>
                 </div>
@@ -673,11 +680,11 @@ export default function BrowserPanel({
               <>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2">
                   {p.running && restartConfirmId !== p.id && (
-                    <button onClick={() => setRestartConfirmId(p.id)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                    <button onClick={() => setRestartConfirmId(p.id)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                       {p.browser === "firefox" ? "Browser dobara kholo" : "Chrome dobara kholo"}
                     </button>
                   )}
-                  <label className="cursor-pointer rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10">
+                  <label className="cursor-pointer btn btn-ghost">
                     File bhejo (Inbox)
                     <input
                       type="file"
@@ -691,14 +698,14 @@ export default function BrowserPanel({
                   </label>
                   <button
                     onClick={() => openFiles(p.id)}
-                    className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10"
+                    className="btn btn-ghost"
                   >
-                    📁 Files (PC)
+                    Files (PC)
                   </button>
                   <button
                     onClick={() => runLoginCheck(p.id)}
                     disabled={loginByProfile[p.id]?.state === "loading"}
-                    className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                    className="btn btn-ghost disabled:opacity-50"
                   >
                     {loginByProfile[p.id]?.state === "loading" ? "Check ho raha hai…" : "Login check"}
                   </button>
@@ -709,10 +716,10 @@ export default function BrowserPanel({
                       Chal raha {p.browser === "firefox" ? "browser" : "Chrome"} band karke usi profile mein dobara khulega — tabs restore ho jayenge.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <button onClick={() => restartBrowser(p.id)} disabled={busy} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:opacity-50">
+                      <button onClick={() => restartBrowser(p.id)} disabled={busy} className="btn btn-primary disabled:opacity-50">
                         {busy ? "Working…" : "Haan, dobara kholo"}
                       </button>
-                      <button onClick={() => setRestartConfirmId(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                      <button onClick={() => setRestartConfirmId(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                         Cancel
                       </button>
                     </div>
@@ -727,14 +734,14 @@ export default function BrowserPanel({
                     labelled, never hidden — the host cannot do it there. */}
                 <div className="mt-2.5">
                   {p.browser === "firefox" ? (
-                    <button disabled className="cursor-not-allowed rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-500" title="Code access sirf Chrome profiles ke liye hai">
+                    <button disabled className="btn btn-ghost" title="Code access sirf Chrome profiles ke liye hai">
                       Code access chaabi (sirf Chrome)
                     </button>
                   ) : agentByProfile[p.id]?.state !== "ready" ? (
                     <button
                       onClick={() => mintAgentToken(p.id)}
                       disabled={busy || agentByProfile[p.id]?.state === "loading"}
-                      className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
+                      className="btn btn-ghost disabled:opacity-50"
                     >
                       {agentByProfile[p.id]?.state === "loading" ? "Chaabi ban rahi hai…" : "Code access chaabi"}
                     </button>
@@ -750,10 +757,10 @@ export default function BrowserPanel({
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <code className="min-w-0 flex-1 select-all break-all rounded-lg bg-black/40 px-3 py-2 font-mono text-xs text-emerald-200">{agentByProfile[p.id].cdpBase}</code>
-                        <button onClick={() => copyAgentBase(p.id, agentByProfile[p.id].cdpBase ?? "")} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10">
+                        <button onClick={() => copyAgentBase(p.id, agentByProfile[p.id].cdpBase ?? "")} className="btn btn-ghost">
                           {copiedId === p.id ? "Copy ho gaya ✓" : "Copy"}
                         </button>
-                        <button onClick={() => revokeAgentToken(p.id)} className="rounded-full border border-rose-400/30 bg-rose-400/5 px-4 py-2 text-sm font-medium text-rose-300 transition hover:bg-rose-400/10">
+                        <button onClick={() => revokeAgentToken(p.id)} className="btn btn-danger">
                           Chaabi khatam karo
                         </button>
                       </div>
@@ -769,18 +776,19 @@ export default function BrowserPanel({
                   Is profile ka session pehle se chal raha hai aur screen judi hui hai (since {inUse.startedAt ? new Date(inUse.startedAt).toLocaleString() : "—"}). Doosra Start use band kar dega.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button onClick={() => startProfile(p.id, { mode: "attach" })} disabled={busy} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:opacity-50">
+                  <button onClick={() => startProfile(p.id, { mode: "attach" })} disabled={busy} className="btn btn-primary disabled:opacity-50">
                     {busy ? "Working…" : "Wahi session kholo"}
                   </button>
-                  <button onClick={() => startProfile(p.id, { force: true })} disabled={busy} className="rounded-full bg-rose-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-rose-500/25 transition hover:opacity-90 disabled:opacity-50">
+                  <button onClick={() => startProfile(p.id, { force: true })} disabled={busy} className="btn btn-solid-danger disabled:opacity-50">
                     {busy ? "Working…" : "Naya session zabardasti — purana band hoga"}
                   </button>
-                  <button onClick={() => setInUse(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                  <button onClick={() => setInUse(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                     Cancel
                   </button>
                 </div>
               </div>
             )}
+            </div>
           </div>
         ))}
       </div>
@@ -788,8 +796,8 @@ export default function BrowserPanel({
         <p className="mt-4 text-sm text-zinc-400">No profiles yet — create your first profile below, then start it from here.</p>
       )}
 
-      <div className="mt-5 rounded-2xl border border-dashed border-white/15 p-4">
-        <h3 className="text-sm font-semibold text-white">＋ New profile</h3>
+      <div className="mt-6 rounded-2xl border border-dashed border-[#2A3557] p-5">
+        <h3 className="text-lg font-bold text-white">New profile</h3>
         {atProfileLimit ? (
           <p className="mt-2 text-sm text-zinc-400">Profile limit reached ({PROFILE_LIMIT}).</p>
         ) : (
@@ -800,17 +808,17 @@ export default function BrowserPanel({
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="Profile name (e.g. Work)"
                 maxLength={40}
-                className="min-w-48 flex-1 rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-indigo-400/50"
+                className="field min-w-48 flex-1"
               />
               <select
                 value={newBrowser}
                 onChange={(e) => setNewBrowser(e.target.value)}
-                className="rounded-full border border-white/15 bg-zinc-900 px-4 py-2.5 text-sm text-white outline-none focus:border-indigo-400/50"
+                className="field"
               >
                 <option value="chromium">Google Chrome</option>
                 <option value="firefox">Firefox</option>
               </select>
-              <button onClick={addProfile} disabled={busy || !newName.trim()} className="rounded-full bg-gradient-to-r from-indigo-500 to-violet-500 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-indigo-500/25 transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              <button onClick={addProfile} disabled={busy || !newName.trim()} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-40">
                 {busy ? "Working…" : "Add profile"}
               </button>
             </div>
@@ -819,7 +827,7 @@ export default function BrowserPanel({
               onChange={(e) => setNewDescription(e.target.value)}
               placeholder="Ye profile kis kaam ke liye hai (optional)"
               maxLength={200}
-              className="mt-3 w-full rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white outline-none placeholder:text-zinc-500 focus:border-indigo-400/50"
+              className="field mt-3 w-full"
             />
           </>
         )}
@@ -845,10 +853,10 @@ export default function BrowserPanel({
                 Takreeban 1–2 minute lagte hain, aur jaga hua Codespace aap ke free hours khata hai.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button onClick={wake} disabled={busy} className="rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-emerald-500/25 transition hover:opacity-90 disabled:opacity-50">
+                <button onClick={wake} disabled={busy} className="btn btn-primary disabled:opacity-50">
                   {busy ? "Working…" : "⏰ Haan, wake karo"}
                 </button>
-                <button onClick={() => setConfirmPower(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                <button onClick={() => setConfirmPower(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                   Cancel
                 </button>
               </div>
@@ -860,10 +868,10 @@ export default function BrowserPanel({
                 jayega taake aap ke free hours bachen. Aap ka PC host chalta rahega — ye sirf backup host ke liye hai.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button onClick={sleep} disabled={busy} className="rounded-full bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-sm font-medium text-white shadow-lg shadow-amber-500/25 transition hover:opacity-90 disabled:opacity-50">
+                <button onClick={sleep} disabled={busy} className="btn btn-light disabled:opacity-50">
                   {busy ? "Working…" : "🌙 Haan, sleep karo"}
                 </button>
-                <button onClick={() => setConfirmPower(null)} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50">
+                <button onClick={() => setConfirmPower(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
                   Cancel
                 </button>
               </div>
@@ -871,17 +879,17 @@ export default function BrowserPanel({
           ) : (
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {csAsleep && !hostReady && (
-                <button onClick={() => setConfirmPower("wake")} disabled={busy} className="rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-5 py-2.5 font-medium text-white shadow-lg shadow-emerald-500/25 transition hover:opacity-90 disabled:opacity-50">
+                <button onClick={() => setConfirmPower("wake")} disabled={busy} className="btn btn-primary disabled:opacity-50">
                   ⏰ Wake backup host
                 </button>
               )}
               {csStarting && (
-                <button disabled className="cursor-wait rounded-full border border-white/15 bg-white/5 px-5 py-2.5 font-medium text-zinc-300 opacity-70">
+                <button disabled className="btn btn-ghost cursor-wait">
                   Backup host is starting…
                 </button>
               )}
               {(hostReady || csAwake) && (
-                <button onClick={() => setConfirmPower("sleep")} disabled={busy} className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50" title="Stops the running browser first (profile is saved), then puts the BACKUP Codespace host to sleep. Your PC host is not affected.">
+                <button onClick={() => setConfirmPower("sleep")} disabled={busy} className="btn btn-ghost disabled:opacity-50" title="Stops the running browser first (profile is saved), then puts the BACKUP Codespace host to sleep. Your PC host is not affected.">
                   🌙 Sleep backup host
                 </button>
               )}
