@@ -113,6 +113,8 @@ export default function BrowserPanel({
   const [restartConfirmId, setRestartConfirmId] = useState<string | null>(null);
   const [loginByProfile, setLoginByProfile] = useState<Record<string, LoginUi>>({});
   const [inboxByProfile, setInboxByProfile] = useState<Record<string, string>>({});
+  // v22: Files manager (PC storage) — per-card status line while opening.
+  const [filesByProfile, setFilesByProfile] = useState<Record<string, string>>({});
   // Code access (v21 host feature): a per-profile token an AI agent uses
   // to drive this profile's Chrome by code (DevTools protocol) instead of
   // the screen stream. The address is shown once, here, after minting.
@@ -325,6 +327,28 @@ export default function BrowserPanel({
       }
     } catch {
       setInboxByProfile((m) => ({ ...m, [profileId]: "File nahi bheji ja saki — host ne jawab nahi diya." }));
+    }
+  }
+
+  // v22: open this profile's Files manager (a folder on the PC disk that
+  // the cloud Chrome also sees at Home -> Files) in a new tab.
+  async function openFiles(profileId: string) {
+    setFilesByProfile((m) => ({ ...m, [profileId]: "Files khul rahe hain…" }));
+    try {
+      const res = await fetch("/api/browser/files", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ profileId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data.filesUrl === "string") {
+        window.open(data.filesUrl, "_blank", "noopener");
+        setFilesByProfile((m) => ({ ...m, [profileId]: "Files nayi tab mein khul gaye. Chrome ke andar ye folder Home → Files mein milega." }));
+      } else {
+        setFilesByProfile((m) => ({ ...m, [profileId]: data.message || data.error || "Files nahi khul sake." }));
+      }
+    } catch {
+      setFilesByProfile((m) => ({ ...m, [profileId]: "Files nahi khul sake — host ne jawab nahi diya." }));
     }
   }
 
@@ -666,6 +690,12 @@ export default function BrowserPanel({
                     />
                   </label>
                   <button
+                    onClick={() => openFiles(p.id)}
+                    className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10"
+                  >
+                    📁 Files (PC)
+                  </button>
+                  <button
                     onClick={() => runLoginCheck(p.id)}
                     disabled={loginByProfile[p.id]?.state === "loading"}
                     className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-zinc-200 transition hover:bg-white/10 disabled:opacity-50"
@@ -689,6 +719,7 @@ export default function BrowserPanel({
                   </div>
                 )}
                 {inboxByProfile[p.id] && <p className="mt-2 text-sm text-zinc-400">{inboxByProfile[p.id]}</p>}
+                {filesByProfile[p.id] && <p className="mt-2 text-sm text-zinc-400">{filesByProfile[p.id]}</p>}
                 <LoginResultView ui={loginByProfile[p.id]} />
 
                 {/* Code access (v21): one click mints a token an AI agent
