@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host).
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.3
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -2086,8 +2086,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 // WebSocket proxying for the streaming protocol (KasmVNC / noVNC).
+// v23.3: one log line per screen/code-access socket attempt, so a
+// "Rabta toot gaya" can be traced (cookie missing? session unknown?
+// container port refused?). No cookie or token VALUES are logged.
+function wsLog(msg) { console.log(`[ws] ${new Date().toISOString()} ${msg}`); }
 server.on("upgrade", (req, socket, head) => {
   const parts = req.url.split("/").filter(Boolean);
+  const hasStreamCookie = /scb_stream=[a-f0-9]{64}/.test(req.headers.cookie || "");
   const sessionId = parts[0] === "s" ? parts[1] : null;
   let s = null;
   let upstreamPath;
@@ -2097,13 +2102,19 @@ server.on("upgrade", (req, socket, head) => {
   let countStream = true;
   if (sessionId) {
     s = sessions.get(sessionId);
-    if (!s || !streamCookieOk(req, sessionId)) { socket.destroy(); return; }
+    if (!s || !streamCookieOk(req, sessionId)) {
+      wsLog(`REFUSED path=/s/${String(sessionId).slice(0, 8)}… session=${s ? "known" : "UNKNOWN"} cookie=${hasStreamCookie ? (s ? "WRONG/EXPIRED" : "present") : "MISSING"} sessions=${sessions.size}`);
+      socket.destroy(); return;
+    }
     upstreamPath = req.url.replace(/^\/s\/[^/]+/, "") || "/";
     targetPort = s.hostPort;
   } else if (parts[0] === "websockify" && parts.length === 1) {
     // KasmVNC client connects to wss://<host>/websockify at the ROOT.
     s = sessionByStreamCookie(req);
-    if (!s) { socket.destroy(); return; }
+    if (!s) {
+      wsLog(`REFUSED path=/websockify cookie=${hasStreamCookie ? "NO MATCHING SESSION" : "MISSING"} sessions=${sessions.size}`);
+      socket.destroy(); return;
+    }
     upstreamPath = req.url;
     targetPort = s.hostPort;
   } else if (parts[0] === "cdp" && parts[1]) {
@@ -2136,6 +2147,8 @@ server.on("upgrade", (req, socket, head) => {
     s.lastStreamSeenAt = Date.now();
   }
   socket.setKeepAlive(true, 30000);
+  if (countStream) wsLog(`ACCEPT stream session=${s.sessionId.slice(0, 8)} port=${targetPort} path=${upstreamPath.split("?")[0]}`);
+  let gotUpstreamBytes = false;
   const up = net.connect(targetPort, targetHost, () => {
     const headers = { ...req.headers, host: `${targetHost}:${targetPort}` };
     if (kasmAuth) headers.authorization = KASM_BASIC;
@@ -2165,6 +2178,11 @@ server.on("upgrade", (req, socket, head) => {
     }
   };
   const teardown = () => { release(); socket.destroy(); up.destroy(); };
+  up.once("data", (d) => {
+    gotUpstreamBytes = true;
+    if (countStream) wsLog(`UPSTREAM said: ${d.toString("latin1").split("\r\n")[0].slice(0, 80)}`);
+  });
+  up.on("error", (e) => { if (countStream) wsLog(`UPSTREAM error: ${(e && (e.code || e.message)) || e} (bytes=${gotUpstreamBytes})`); });
   if (countStream) {
     up.on("data", () => { s.lastStreamSeenAt = Date.now(); });
     socket.on("data", () => { s.lastStreamSeenAt = Date.now(); });
