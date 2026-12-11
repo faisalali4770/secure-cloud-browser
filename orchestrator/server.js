@@ -475,6 +475,7 @@ async function launch(body) {
   // attach joins it while its screen is connected.
   const existing = await findLiveProfileSession(profileId);
   if (existing) {
+    if (typeof body.label === "string" && body.label) existing.label = body.label; // v23: sync folder name
     const streamBusy = (existing.streamWsCount || 0) > 0;
     if (!streamBusy) return handleOf(existing, true); // reconnect — browser untouched
     if (body.force === true) {
@@ -1379,7 +1380,8 @@ async function handleFiles(req, res, url, parts) {
   const q = url.searchParams;
   if (req.method === "GET" && op === "list") {
     const out = filesList(root, q.get("p"));
-    const sd = SYNC_ROOT ? syncDirFor(sess.storageKey, null) : null;
+    let sd = null;
+    if (SYNC_ROOT) { try { const n = fs.readFileSync(path.join(PROFILE_ROOT, sess.storageKey, ".scb-sync-folder"), "utf8").trim(); if (n) sd = path.join(SYNC_ROOT, n); } catch { /* not synced yet */ } }
     if (sd) out.syncPath = windowsPathOf(sd) + (out.path ? "/" + out.path : "").replace(/\//g, "\\");
     sendJson(res, 200, out);
     return true;
@@ -1521,13 +1523,26 @@ function cleanFolderName(raw) {
 // The PC folder of a profile. Its name is chosen ONCE (from the profile's
 // name at launch, else the storageKey) and remembered in the profile dir,
 // so renaming the profile later never moves or splits the folder.
+// Without a known profile name (no label yet, nothing remembered) it
+// returns null and the sync waits — the folder is never named after the
+// opaque storageKey. A folder that an earlier build DID name after the
+// storageKey is renamed to the profile's name once a label arrives.
 function syncDirFor(storageKey, label) {
   if (!SYNC_ROOT) return null;
   const marker = path.join(PROFILE_ROOT, storageKey, ".scb-sync-folder");
   let name = null;
   try { name = fs.readFileSync(marker, "utf8").trim() || null; } catch { /* first time */ }
+  const wantedLabel = cleanFolderName(label);
+  if (name === storageKey && wantedLabel && wantedLabel !== storageKey) {
+    const from = path.join(SYNC_ROOT, storageKey);
+    const to = path.join(SYNC_ROOT, wantedLabel);
+    try {
+      if (!fs.existsSync(to)) { if (fs.existsSync(from)) fs.renameSync(from, to); fs.writeFileSync(marker, wantedLabel + "\n"); name = wantedLabel; }
+    } catch (e) { console.error("[sync] rename to profile name failed: " + ((e && e.message) || e)); }
+  }
+  if (!name && !wantedLabel) return null;
   if (!name) {
-    const wanted = cleanFolderName(label) || storageKey;
+    const wanted = wantedLabel;
     name = wanted;
     const owner = (n) => { try { return fs.readFileSync(path.join(SYNC_ROOT, n, ".scb-profile"), "utf8").trim(); } catch { return null; } };
     const o = owner(name);
@@ -1599,7 +1614,7 @@ async function syncOnce(storageKey, label) {
   try {
     const A = ensureFilesDir(storageKey); // browser side
     const B = syncDirFor(storageKey, label); // PC side
-    if (!B) throw new Error(`PC folder not available under ${SYNC_ROOT}`);
+    if (!B) return; // profile name not known yet — wait for the next launch
     const [a, b] = await Promise.all([syncWalk(A), syncWalk(B)]);
     const prev = syncSnap.get(storageKey) || { a: null, b: null };
     // folders first (both ways)
