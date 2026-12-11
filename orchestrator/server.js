@@ -56,8 +56,8 @@
 //   GET  /f/:token  -> (v22) trades the token for a 12 h cookie (Path=/f)
 //        and serves the file manager at /f/ (list / upload in chunks /
 //        download / new folder / delete / unzip), all strictly inside
-//        FILES_ROOT/<storageKey>, which launch() mounts into the browser
-//        at /scbfiles and links as /home/browser/Files. FILES_ROOT defaults to /mnt/c/SCB-Files.
+//        <profile>/Files, which the browser sees at /profile/Files and
+//        as /home/browser/Files (Home -> Files), exactly like Inbox.
 //   POST /containers/:sessionId/stream-token { tokenHash, expiresAt }
 //   GET  /s/:sessionId/:rawToken          -> validates the single-use stream
 //        token (compares SHA-256 hashes), sets a 5-minute stream cookie and
@@ -511,15 +511,12 @@ async function launch(body) {
       fs.writeFileSync(machineIdFile, crypto.randomBytes(16).toString("hex") + "\n", { mode: 0o600 });
     }
   } catch (e) { console.error("[identity] machine-id issue: " + ((e && e.message) || e)); }
-  // v22.1: the profile's Files folder on the PC disk, mounted at
-  // /scbfiles (OUTSIDE the browser user's home) and only LINKED into
-  // the home below. Mounting it straight into /home/browser broke the
-  // KasmVNC screen websocket (found live 2026-12-11). Best-effort: if FILES_ROOT cannot be created
-  // (drive missing, no permission) the browser still starts, just
-  // without the Files folder — never a failed launch over it.
-  let filesMount = [];
-  try { filesMount = ["-v", `${ensureFilesDir(storageKey)}:/scbfiles`]; }
-  catch (e) { console.error("[files] Files folder mount skipped: " + ((e && e.message) || e)); }
+  // v22.2: the Files folder lives INSIDE the profile dir (like Inbox),
+  // so it rides on the existing /profile mount — no extra mount at all.
+  // An extra bind mount of a Windows drive (/mnt/e) broke the KasmVNC
+  // screen websocket (found live 2026-12-11, twice).
+  try { ensureFilesDir(storageKey); }
+  catch (e) { console.error("[files] Files folder not created: " + ((e && e.message) || e)); }
   const stableHostname = "scb-" + (String(storageKey).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "browser");
 
   const args = [
@@ -531,7 +528,6 @@ async function launch(body) {
     "--memory", memory,
     "-p", "127.0.0.1::6901",
     "-v", `${profileDir}:/profile`,
-    ...filesMount,
     "--hostname", stableHostname,
     ...(fs.existsSync(machineIdFile) ? ["-v", `${machineIdFile}:/etc/machine-id:ro`] : []),
     "-e", `TZ=${body.timezone || "UTC"}`
@@ -575,7 +571,7 @@ async function launch(body) {
   // launch — the folder itself is still reachable at /profile/Inbox.
   try { fs.mkdirSync(path.join(profileDir, "Inbox"), { recursive: true }); } catch { /* non-fatal */ }
   await dockerCode(["exec", containerId, "sh", "-c",
-    'mkdir -p /profile/Inbox "$HOME/Downloads" && ln -sfn /profile/Inbox "$HOME/Inbox" && ln -sfn /profile/Inbox "$HOME/Downloads/Inbox"; [ -d /scbfiles ] && ln -sfn /scbfiles "$HOME/Files" && ln -sfn /scbfiles "$HOME/Downloads/Files"; exit 0'
+    'mkdir -p /profile/Inbox "$HOME/Downloads" && ln -sfn /profile/Inbox "$HOME/Inbox" && ln -sfn /profile/Inbox "$HOME/Downloads/Inbox"; [ -d /profile/Files ] && ln -sfn /profile/Files "$HOME/Files"; exit 0'
   ], 10000);
   // v21: the image xstartup launches Chrome WITHOUT the DevTools flags,
   // so relaunch it once — gracefully, via the exact restartBrowser flow —
@@ -1082,14 +1078,13 @@ function applyWalOverlay(wal, pageSize, out) {
 }
 
 // --- v22: FILES (PC storage <-> browser) ------------------------------------
-// Every profile gets its own "Files" folder on the PC's real disk:
-//   FILES_ROOT/<storageKey>      (default FILES_ROOT = /mnt/c/SCB-Files,
-//                                 i.e. C:\SCB-Files on Windows)
-// It is bind-mounted into the container at /scbfiles and linked as
-// /home/browser/Files (Home -> Files in the file picker), so:
-//   - anything put in that folder on Windows shows up in the cloud
-//     Chrome's file picker (Home -> Files), and
-//   - anything Chrome saves there shows up on the PC.
+// Every profile gets its own "Files" folder on the PC, inside the profile
+// dir (PROFILE_ROOT/<storageKey>/Files) — the same place and the same way
+// as Inbox, so it rides on the existing /profile mount:
+//   - the cloud Chrome sees it at Home -> Files (file picker included),
+//   - anything Chrome saves there stays on the PC.
+// (v22.0/v22.1 mounted a Windows drive folder instead; that extra mount
+// broke the KasmVNC screen, so it was dropped.)
 // A small file manager (list / upload / download / new folder / delete /
 // unzip) is served by THIS service at /f/, so big uploads go browser ->
 // tunnel -> PC directly and never pass through Vercel's ~4.5 MB limit.
@@ -1101,27 +1096,31 @@ function applyWalOverlay(wal, pageSize, out) {
 // 12-hour HttpOnly cookie scoped to /f, exactly like the stream gate.
 // Every path is resolved strictly inside the profile's Files folder
 // (symlinks included) — nothing outside it can be listed or touched.
-const FILES_ROOT = (process.env.FILES_ROOT || "/mnt/c/SCB-Files").replace(/\/+$/, "");
+const WSL_DISTRO = process.env.WSL_DISTRO_NAME || "Ubuntu";
 const FILES_COOKIE = "scb_files";
 const FILES_CHUNK_MAX = 95 * 1024 * 1024;
 const filesGrants = new Map(); // tokenHash -> { profileId, storageKey, exp }   (single-use)
 const filesCookies = new Map(); // cookieHash -> { profileId, storageKey, exp }
 
 function filesDirFor(storageKey) {
-  return path.join(FILES_ROOT, storageKey);
+  return path.join(PROFILE_ROOT, storageKey, "Files");
 }
 
+// World-writable on purpose: the orchestrator (root) creates it, and the
+// browser user inside the container must be able to save into it.
 function ensureFilesDir(storageKey) {
   const dir = filesDirFor(storageKey);
   fs.mkdirSync(dir, { recursive: true });
+  try { fs.chmodSync(dir, 0o777); } catch { /* best effort */ }
   return dir;
 }
 
-// "/mnt/c/SCB-Files/abc" -> "C:\SCB-Files\abc" (only for display).
+// The folder as Windows Explorer can open it (display only):
+// "/mnt/e/x" -> "E:\x"; anything else -> "\\wsl.localhost\<distro>\...".
 function windowsPathOf(p) {
   const m = /^\/mnt\/([a-z])(\/.*)?$/i.exec(p);
-  if (!m) return p;
-  return `${m[1].toUpperCase()}:${(m[2] || "\\").replace(/\//g, "\\")}`;
+  if (m) return m[1].toUpperCase() + ":" + (m[2] || "/").replace(/\//g, "\\");
+  return "\\\\wsl.localhost\\" + WSL_DISTRO + p.replace(/\//g, "\\");
 }
 
 async function mintFilesToken(profileId, bodyStorageKey) {
@@ -1133,7 +1132,7 @@ async function mintFilesToken(profileId, bodyStorageKey) {
   try { ensureFilesDir(storageKey); } catch (e) {
     throw Object.assign(new Error("files_root_unavailable"), {
       http: 500,
-      body: { error: "files_root_unavailable", message: `PC par Files folder nahi ban saka (${FILES_ROOT}): ${(e && e.message) || e}` }
+      body: { error: "files_root_unavailable", message: `PC par Files folder nahi ban saka (${filesDirFor(storageKey)}): ${(e && e.message) || e}` }
     });
   }
   const raw = crypto.randomBytes(32).toString("hex");
@@ -1270,6 +1269,7 @@ function filesMkdir(root, q) {
   const target = path.join(dir.full, name);
   if (fs.existsSync(target)) throw filesErr(409, "exists", "Is naam ka folder/file pehle se hai.");
   fs.mkdirSync(target);
+  try { fs.chmodSync(target, 0o777); } catch { /* best effort */ }
   return { ok: true, name };
 }
 
