@@ -133,6 +133,7 @@ export async function POST(req: Request) {
           viewportHeight: profile.viewportHeight,
           viewOnly: false,
           browser: profile.browser,
+          label: profile.name,
           force: force || undefined,
           mode
         });
