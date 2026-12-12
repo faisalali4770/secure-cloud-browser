@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.4
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.5
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -604,6 +604,9 @@ async function containerStatus(sessionId) {
 async function stop(sessionId) {
   const s = sessions.get(sessionId);
   if (!s) return;
+  // v23.5: graceful stop first — Chrome gets SIGTERM and up to 15 s to save
+  // cookies/logins (no "Restore pages", no lost sign-ins), then remove.
+  try { await docker(["stop", "-t", "15", s.containerId], 30000); } catch { /* already gone */ }
   try { await docker(["rm", "-f", s.containerId], 30000); } catch { /* already gone */ }
   sessions.delete(sessionId);
 }
