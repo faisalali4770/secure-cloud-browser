@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.3
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.4
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -1699,6 +1699,45 @@ function setChromeDownloadDir(profileDir) {
 }
 
 // --- stream gate ------------------------------------------------------------
+// v23.4: a session accepts SEVERAL stream cookies at once (PC, phone,
+// a second browser, a second tab after a new token). Before, opening the
+// stream anywhere replaced the one remembered cookie, so every other
+// viewer's next reconnect was refused: "Rabta toot gaya" (found live
+// 2026-12-12). Each redeemed token adds one cookie (12 h); the newest 8
+// are kept.
+const STREAM_COOKIES_MAX = 8;
+function addStreamCookie(s) {
+  const value = hashToken(crypto.randomBytes(32).toString("hex"));
+  if (!(s.streamCookies instanceof Map)) s.streamCookies = new Map();
+  const now = Date.now();
+  for (const [v, exp] of s.streamCookies) if (exp <= now) s.streamCookies.delete(v);
+  s.streamCookies.set(value, now + 12 * 60 * 60 * 1000);
+  while (s.streamCookies.size > STREAM_COOKIES_MAX) s.streamCookies.delete(s.streamCookies.keys().next().value);
+  s.streamCookieHash = value; // kept for older readers
+  s.streamCookieExpiresAt = now + 12 * 60 * 60 * 1000;
+  return value;
+}
+function streamCookieValues(req) {
+  const cookie = req.headers.cookie || "";
+  const out = [];
+  const re = new RegExp(`${STREAM_COOKIE}=([a-f0-9]{64})`, "g");
+  let m;
+  while ((m = re.exec(cookie))) out.push(m[1]);
+  return out;
+}
+function sessionHasCookie(s, values) {
+  if (!s) return false;
+  const now = Date.now();
+  for (const v of values) {
+    if (s.streamCookies instanceof Map) {
+      const exp = s.streamCookies.get(v);
+      if (exp && exp > now) return true;
+    }
+    if (s.streamCookieHash === v && now < (s.streamCookieExpiresAt || 0)) return true;
+  }
+  return false;
+}
+
 function streamCookieHashFrom(req) {
   const cookie = req.headers.cookie || "";
   const m = cookie.match(new RegExp(`${STREAM_COOKIE}=([a-f0-9]{64})`));
@@ -1710,10 +1749,10 @@ function streamCookieHashFrom(req) {
 // which live session the presented stream cookie belongs to (ported from the
 // Codespace gate, where this was found live).
 function sessionByStreamCookie(req) {
-  const hash = streamCookieHashFrom(req);
-  if (!hash) return null;
+  const values = streamCookieValues(req);
+  if (!values.length) return null;
   for (const s of sessions.values()) {
-    if (s.streamCookieHash === hash && Date.now() < (s.streamCookieExpiresAt || 0)) return s;
+    if (sessionHasCookie(s, values)) return s;
   }
   return null;
 }
@@ -1723,7 +1762,7 @@ function streamCookieOk(req, sessionId) {
   const m = cookie.match(new RegExp(`${STREAM_COOKIE}=([a-f0-9]{64})`));
   if (!m) return false;
   const s = sessions.get(sessionId);
-  return !!s && s.streamCookieHash === m[1] && Date.now() < (s.streamCookieExpiresAt || 0);
+  return sessionHasCookie(s, streamCookieValues(req));
 }
 
 // Dead stream tab (v19): a stream link whose session is gone (stopped,
@@ -1940,11 +1979,10 @@ const server = http.createServer(async (req, res) => {
         const ok = hashToken(raw) === s.streamTokenHash && Date.now() < (s.streamExpiresAt || 0);
         if (ok) {
           s.streamTokenHash = null; // single-use
-          s.streamCookieHash = hashToken(crypto.randomBytes(32).toString("hex"));
+          addStreamCookie(s);
           // Cookie lifetime = session lifetime (12h cap), not the token's
           // 5 min — see the note in hf-space/gate.js (a 5-min cookie turned
           // every transient socket drop into a permanent disconnect).
-          s.streamCookieExpiresAt = Date.now() + 12 * 60 * 60 * 1000;
           res.writeHead(302, {
             location: `/s/${sessionId}/?autoconnect=true`,
             // Path=/ (NOT /s/): the KasmVNC client dials its websocket at
