@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.1
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.2
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -576,8 +576,7 @@ function writeNetPolicy(sessionId, proxy) {
   const file = path.join(NET_DIR, `policy-${sessionId}.json`);
   fs.writeFileSync(file, JSON.stringify({
     ProxySettings: { ProxyMode: "fixed_servers", ProxyServer: proxy },
-    WebRtcIPHandling: "disable_non_proxied_udp",
-    WebRtcIPHandlingPolicy: "disable_non_proxied_udp"
+    WebRtcIPHandling: "disable_non_proxied_udp"
   }));
   fs.chmodSync(file, 0o644);
   return file;
@@ -672,7 +671,10 @@ async function launch(body) {
   ];
   if (net) {
     const pol = writeNetPolicy(sessionId, net.proxy);
+    // Chromium (Debian) and Google Chrome read different policy folders —
+    // mount into both so the proxy applies whichever build the image has.
     args.push("-v", `${pol}:/etc/chromium/policies/managed/scb-net.json:ro`);
+    args.push("-v", `${pol}:/etc/opt/chrome/policies/managed/scb-net.json:ro`);
   }
   // v21: Chromium also publishes its DevTools port on localhost only —
   // the code-access proxy below is the only way in.
