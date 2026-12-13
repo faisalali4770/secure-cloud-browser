@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.1
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -493,8 +493,12 @@ function netCountry(v) {
   return Object.prototype.hasOwnProperty.call(NET_COUNTRIES, c) ? c : null;
 }
 async function containerIp(name) {
-  const ip = await docker(["inspect", "--format", "{{.NetworkSettings.IPAddress}}", name], 10000).catch(() => "");
-  return /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
+  // Docker 29 dropped the old top-level NetworkSettings.IPAddress — read
+  // the address from the container's networks instead (works on all versions).
+  const out = await docker(["inspect", "--format", "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}", name], 10000).catch(() => "");
+  const ip = out.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+$/.test(x));
+  if (!ip) console.error(`[net] no IP for ${name}: "${out}"`);
+  return ip || null;
 }
 async function containerRunning(name) {
   const st = await docker(["inspect", "--format", "{{.State.Status}}", name], 10000).catch(() => "");
@@ -563,7 +567,9 @@ async function prepareCountry(cc) {
     try { const r = await ensureProton(cc); if (r) return r; }
     catch (e) { console.error("[net] proton " + cc + ": " + ((e && e.message) || e)); }
   }
-  return await ensureTor(cc);
+  const t = await ensureTor(cc).catch((e) => { console.error("[net] tor " + cc + ": " + ((e && e.message) || e)); return null; });
+  if (t) console.log(`[net] ${cc} via ${t.via} ${t.proxy}`);
+  return t;
 }
 function writeNetPolicy(sessionId, proxy) {
   fs.mkdirSync(NET_DIR, { recursive: true });
@@ -679,7 +685,7 @@ async function launch(body) {
   const hostPort = Number(info[0].NetworkSettings.Ports["6901/tcp"][0].HostPort);
   const cdpPort = info[0].NetworkSettings.Ports["9222/tcp"] ? Number(info[0].NetworkSettings.Ports["9222/tcp"][0].HostPort) : null;
   const cdpRelayPort = info[0].NetworkSettings.Ports["9223/tcp"] ? Number(info[0].NetworkSettings.Ports["9223/tcp"][0].HostPort) : null;
-  const cdpIp = info[0].NetworkSettings.IPAddress || null;
+  const cdpIp = info[0].NetworkSettings.IPAddress || Object.values(info[0].NetworkSettings.Networks || {}).map((n) => n && n.IPAddress).find(Boolean) || null;
   sessions.set(sessionId, {
     sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, storageKey, browser: browserKind,
     label: typeof body.label === "string" ? body.label : null,
@@ -752,7 +758,7 @@ async function reconnect(profileId) {
     const hostPort = Number(info[0].NetworkSettings.Ports["6901/tcp"][0].HostPort);
     const cdpPort = info[0].NetworkSettings.Ports["9222/tcp"] ? Number(info[0].NetworkSettings.Ports["9222/tcp"][0].HostPort) : null;
     const cdpRelayPort = info[0].NetworkSettings.Ports["9223/tcp"] ? Number(info[0].NetworkSettings.Ports["9223/tcp"][0].HostPort) : null;
-    const cdpIp = info[0].NetworkSettings.IPAddress || null;
+    const cdpIp = info[0].NetworkSettings.IPAddress || Object.values(info[0].NetworkSettings.Networks || {}).map((n) => n && n.IPAddress).find(Boolean) || null;
     // A rediscovered session keeps its real age: the container's creation
     // time is the closest truthful startedAt after an orchestrator restart.
     const startedAt = Date.parse(info[0].Created) || Date.now();
