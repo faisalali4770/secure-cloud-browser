@@ -15,23 +15,24 @@ import { useEffect, useRef, useState } from "react";
 // BACKUP Codespace host only — those buttons never control the PC host.
 
 // v24: exit countries (host side: Proton Free when set up, else Tor).
-const COUNTRY_OPTIONS: [string, string][] = [
-  ["", "🇵🇰 Pakistan (direct)"],
-  ["us", "🇺🇸 USA"],
-  ["gb", "🇬🇧 UK"],
-  ["de", "🇩🇪 Germany"],
-  ["nl", "🇳🇱 Netherlands"],
-  ["fr", "🇫🇷 France"],
-  ["ca", "🇨🇦 Canada"],
-  ["se", "🇸🇪 Sweden"],
-  ["ch", "🇨🇭 Switzerland"],
+const COUNTRY_OPTIONS: [string, string, string][] = [
+  ["", "Pakistan", "PK"],
+  ["gb", "UK", "GB"],
+  ["us", "USA", "US"],
+  ["de", "Germany", "DE"],
+  ["nl", "Netherlands", "NL"],
+  ["fr", "France", "FR"],
+  ["ca", "Canada", "CA"],
+  ["se", "Sweden", "SE"],
+  ["ch", "Switzerland", "CH"],
 ];
-const COUNTRY_LABEL: Record<string, string> = Object.fromEntries(COUNTRY_OPTIONS.map(([v, l]) => [v, l.replace(/^\S+\s/, "")]));
+const COUNTRY_LABEL: Record<string, string> = Object.fromEntries(COUNTRY_OPTIONS.map(([v, l]) => [v, l]));
 
 export type ProfileSessionInfo = {
   active: boolean;
   startedAt: string | null; // ISO time the live session started
   streamConnected: boolean; // a stream screen is connected right now
+  country?: string | null; // v24: exit country of the live session
 };
 
 export type ProfileInfo = {
@@ -136,6 +137,10 @@ export default function BrowserPanel({
     Record<string, { state: "loading" | "ready" | "error"; cdpBase?: string; expiresAt?: string; message?: string }>
   >({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // v24: per-profile notices + which card is busy + the card's ⋯ menu.
+  const [msgPid, setMsgPid] = useState<string | null>(null);
+  const [busyPid, setBusyPid] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
   // v24: exit country per profile, remembered in this browser.
   const [countryByProfile, setCountryByProfile] = useState<Record<string, string>>({});
   const profileIdsKey = (status?.profiles ?? []).map((x) => x.id).join(",");
@@ -174,6 +179,7 @@ export default function BrowserPanel({
   }
 
   async function startProfile(profileId: string, opts?: { force?: boolean; mode?: "attach" }) {
+    setMsgPid(profileId); setBusyPid(profileId);
     setBusy(true);
     const country = countryOf(profileId);
     setMsg(country ? `Starting with a ${COUNTRY_LABEL[country] || country} IP — the first time can take up to a minute…` : "");
@@ -209,6 +215,7 @@ export default function BrowserPanel({
   }
 
   async function stopProfile(profileId: string) {
+    setMsgPid(profileId); setBusyPid(profileId);
     setBusy(true);
     setMsg("");
     try {
@@ -230,6 +237,7 @@ export default function BrowserPanel({
   // escape hatch for an empty desktop / vanished Chrome, without losing
   // the session. Tabs come back via the browser's own session restore.
   async function restartBrowser(profileId: string) {
+    setMsgPid(profileId); setBusyPid(profileId);
     setBusy(true);
     setMsg("");
     setRestartConfirmId(null);
@@ -393,6 +401,7 @@ export default function BrowserPanel({
   }
 
   async function addProfile() {
+    setMsgPid(null);
     setBusy(true);
     setMsg("");
     try {
@@ -427,6 +436,7 @@ export default function BrowserPanel({
   }
 
   async function saveEdit(profileId: string) {
+    setMsgPid(profileId); setBusyPid(profileId);
     setBusy(true);
     setMsg("");
     try {
@@ -456,6 +466,7 @@ export default function BrowserPanel({
   }
 
   async function deleteProfile(profileId: string) {
+    setMsgPid(null);
     setBusy(true);
     setMsg("");
     try {
@@ -479,6 +490,7 @@ export default function BrowserPanel({
   }
 
   async function wake() {
+    setMsgPid(null);
     setBusy(true);
     setMsg("");
     setConfirmPower(null);
@@ -502,6 +514,7 @@ export default function BrowserPanel({
   }
 
   async function sleep() {
+    setMsgPid(null);
     setBusy(true);
     setMsg("");
     setConfirmPower(null);
@@ -607,25 +620,42 @@ export default function BrowserPanel({
       {prevEndText && (
         <p className="mt-2 text-sm text-zinc-500">{prevEndText}</p>
       )}
-      {msg && <p className="mt-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-200">{msg}</p>}
+      {msg && (!msgPid || !profiles.some((x) => x.id === msgPid)) && <p className="mt-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-200">{msg}</p>}
 
       <div className="mt-6 grid gap-5 lg:grid-cols-2">
-        {profiles.map((p) => (
+        {profiles.map((p) => {
+          const cc = countryOf(p.id);
+          const ccLabel = COUNTRY_LABEL[cc] || "Pakistan";
+          const thisBusy = busy && busyPid === p.id;
+          return (
           <div key={p.id} className={`win ${p.running ? "is-running" : ""}`}>
-            <div className="win-bar">
+            <div className="win-bar relative">
               <span className="win-dot bg-[#FF7A85]" />
               <span className="win-dot bg-[#FFC764]" />
               <span className="win-dot bg-[#4FE3B5]" />
               <span className="ml-2 truncate text-xs text-[#8F99B5]">{`E:\\SCB-Files\\${p.name}`}</span>
+              <button
+                onClick={() => setMenuId(menuId === p.id ? null : p.id)}
+                aria-label="More options"
+                className="ml-auto rounded-lg px-2 py-0.5 text-lg leading-none text-[#8F99B5] hover:bg-white/5 hover:text-white"
+              >
+                ⋯
+              </button>
+              {menuId === p.id && (
+                <div className="absolute right-3 top-10 z-20 w-40 overflow-hidden rounded-xl border border-[#2A3452] bg-[#151C30] py-1 text-sm shadow-xl">
+                  <button onClick={() => { setMenuId(null); beginEdit(p); }} className="block w-full px-4 py-2 text-left text-[#EEF1FA] hover:bg-white/5">Edit profile</button>
+                  <button onClick={() => { setMenuId(null); beginDelete(p.id); }} className="block w-full px-4 py-2 text-left text-rose-300 hover:bg-rose-400/10">Delete profile</button>
+                </div>
+              )}
             </div>
             <div className="flex flex-1 flex-col p-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="font-display text-2xl font-bold text-white">{p.name}</span>
-              <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${p.browser === "firefox" ? "border-orange-400/30 bg-orange-400/10 text-orange-300" : "border-sky-400/30 bg-sky-400/10 text-sky-300"}`}>
-                {p.browser === "firefox" ? "Firefox" : "Google Chrome"}
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${p.browser === "firefox" ? "bg-orange-400/10 text-orange-300" : "bg-sky-400/10 text-[#6FA8FF]"}`}>
+                {p.browser === "firefox" ? "Firefox" : "Chrome"}
               </span>
-              <span className={`ml-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${p.running ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300" : "border-white/10 bg-white/5 text-zinc-400"}`}>
-                <span className={`h-1.5 w-1.5 rounded-full ${p.running ? "bg-emerald-400" : "bg-zinc-500"}`} />
+              <span className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${p.running ? "bg-emerald-400/10 text-[#7DEBC8]" : "bg-white/5 text-zinc-400"}`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${p.running ? "bg-[#4FE3B5]" : "bg-zinc-500"}`} />
                 {p.running ? "Running" : "Stopped"}
               </span>
             </div>
@@ -633,9 +663,16 @@ export default function BrowserPanel({
               <p className="mt-1.5 text-sm text-zinc-400">{p.description}</p>
             )}
             {p.running && p.session && (
-              <p className="mt-1.5 text-sm text-zinc-500">
-                Session chal raha hai — since {p.session.startedAt ? new Date(p.session.startedAt).toLocaleString() : "—"} · Screen: {p.session.streamConnected ? "judi hui hai" : "nahi judi"}
+              <p className="mt-1.5 text-sm text-[#8F99B5]">
+                Since {p.session.startedAt ? new Date(p.session.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "—"} ·{" "}
+                {p.session.streamConnected
+                  ? <span className="text-[#7DEBC8]">Screen connected</span>
+                  : <span className="text-[#FFC764]">Screen not connected</span>}
               </p>
+            )}
+
+            {msg && msgPid === p.id && (
+              <p className="mt-3 rounded-xl border border-[#2A3452] bg-[#1A2238] px-4 py-3 text-sm text-[#EEF1FA]">{msg}</p>
             )}
 
             {deletingId === p.id ? (
@@ -686,60 +723,75 @@ export default function BrowserPanel({
                 </div>
               </div>
             ) : (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {p.browser !== "firefox" && (
-                  <select
-                    value={countryOf(p.id)}
-                    onChange={(e) => setCountry(p.id, e.target.value)}
-                    disabled={busy}
-                    className="field !w-auto !py-1.5 text-sm"
-                    title="Which country's IP this browser uses. Changing it restarts the browser on next Open."
-                    aria-label="Browser country"
-                  >
-                    {COUNTRY_OPTIONS.map(([v, label]) => (
-                      <option key={v} value={v}>{label}</option>
-                    ))}
-                  </select>
-                )}
-                {p.running ? (
-                  <>
-                    <button onClick={() => startProfile(p.id)} disabled={busy} className="btn btn-light">
-                      {busy ? "Working…" : "Open browser"}
-                    </button>
-                    <button onClick={() => stopProfile(p.id)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
-                      Stop browser
-                    </button>
-                  </>
-                ) : (
-                  <button onClick={() => startProfile(p.id)} disabled={busy || !hostReady} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-40" title={hostReady ? "Start your cloud browser" : "Available when your browser host is online"}>
-                    {busy ? "Starting…" : "Start browser"}
-                  </button>
-                )}
-                <div className="ml-auto flex flex-wrap gap-2">
-                  <button onClick={() => beginEdit(p)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
-                    Edit
-                  </button>
-                  <button onClick={() => beginDelete(p.id)} disabled={busy} className="btn btn-danger disabled:opacity-50">
-                    Delete
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* v20 host features row: restart the browser in place, send a
-                file into the profile's Inbox, or run the login estimate.
-                On a pre-v20 host these answer with a "host purana hai"
-                notice instead of breaking anything. */}
-            {deletingId !== p.id && editingId !== p.id && (
               <>
-                <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                  {p.running && restartConfirmId !== p.id && (
-                    <button onClick={() => setRestartConfirmId(p.id)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
-                      {p.browser === "firefox" ? "Browser dobara kholo" : "Chrome dobara kholo"}
+                {p.browser !== "firefox" && (
+                  <>
+                    <p className="mt-4 text-xs text-[#8F99B5]">Browser location</p>
+                    <div className="mt-2 grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Browser location">
+                      {COUNTRY_OPTIONS.map(([v, label, code]) => (
+                        <button
+                          key={v || "pk"}
+                          role="radio"
+                          aria-checked={cc === v}
+                          onClick={() => setCountry(p.id, v)}
+                          disabled={busy}
+                          className={`flex items-center gap-2 rounded-xl border px-2.5 py-2 text-left text-[13px] transition-colors disabled:opacity-60 ${cc === v ? "border-[#6FA8FF] bg-[#1C2A48] text-[#EEF1FA]" : "border-transparent text-[#B7C0D8] hover:bg-white/5"}`}
+                        >
+                          <span className="rounded-md bg-[#232C46] px-1.5 py-0.5 text-[11px] text-[#EEF1FA]">{code}</span>
+                          <span className="truncate">{label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-xs text-[#8F99B5]">
+                      {cc ? `IP shows as ${ccLabel} · free exit, slower` : "IP shows as Pakistan · direct, fastest"}
+                      {p.running && (p.session?.country ?? "") !== cc ? " · Open restarts the browser on this location" : ""}
+                    </p>
+                  </>
+                )}
+
+                <div className="mt-4 flex gap-2">
+                  {p.running ? (
+                    <>
+                      <button onClick={() => startProfile(p.id)} disabled={busy} className="btn btn-primary h-11 flex-1 text-[15px] disabled:opacity-50">
+                        {thisBusy ? "Opening…" : "Open browser"}
+                      </button>
+                      <button onClick={() => stopProfile(p.id)} disabled={busy} className="btn btn-ghost h-11 disabled:opacity-50">
+                        Stop
+                      </button>
+                    </>
+                  ) : (
+                    <button onClick={() => startProfile(p.id)} disabled={busy || !hostReady} className="btn btn-primary h-11 flex-1 text-[15px] disabled:cursor-not-allowed disabled:opacity-40" title={hostReady ? "Start your cloud browser" : "Available when your browser host is online"}>
+                      {thisBusy ? "Starting…" : "Start browser"}
                     </button>
                   )}
-                  <label className="cursor-pointer btn btn-ghost">
-                    File bhejo (Inbox)
+                </div>
+
+                {inUse?.profileId === p.id && (
+                  <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3">
+                    <p className="text-sm leading-relaxed text-amber-100">
+                      Is profile ka session pehle se chal raha hai aur screen judi hui hai (since {inUse.startedAt ? new Date(inUse.startedAt).toLocaleString() : "—"}). Doosra Start use band kar dega.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button onClick={() => startProfile(p.id, { mode: "attach" })} disabled={busy} className="btn btn-primary disabled:opacity-50">
+                        {busy ? "Working…" : "Wahi session kholo"}
+                      </button>
+                      <button onClick={() => startProfile(p.id, { force: true })} disabled={busy} className="btn btn-solid-danger disabled:opacity-50">
+                        {busy ? "Working…" : "Naya session zabardasti — purana band hoga"}
+                      </button>
+                      <button onClick={() => setInUse(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <p className="mt-4 text-xs text-[#8F99B5]">Tools</p>
+                <div className="mt-2 grid grid-cols-3 gap-2">
+                  <button onClick={() => openFiles(p.id)} className="tool-tile">
+                    <span className="tool-ico">📁</span>Files (PC)
+                  </button>
+                  <label className="tool-tile cursor-pointer">
+                    <span className="tool-ico">⬆</span>Send file
                     <input
                       type="file"
                       className="hidden"
@@ -750,20 +802,46 @@ export default function BrowserPanel({
                       }}
                     />
                   </label>
-                  <button
-                    onClick={() => openFiles(p.id)}
-                    className="btn btn-ghost"
-                  >
-                    Files (PC)
-                  </button>
+                  {p.running ? (
+                    <button onClick={() => setRestartConfirmId(p.id)} disabled={busy} className="tool-tile disabled:opacity-50">
+                      <span className="tool-ico">↻</span>{p.browser === "firefox" ? "Restart browser" : "Restart Chrome"}
+                    </button>
+                  ) : (
+                    <button onClick={() => beginEdit(p)} disabled={busy} className="tool-tile disabled:opacity-50">
+                      <span className="tool-ico">✎</span>Edit
+                    </button>
+                  )}
                   <button
                     onClick={() => runLoginCheck(p.id)}
                     disabled={loginByProfile[p.id]?.state === "loading"}
-                    className="btn btn-ghost disabled:opacity-50"
+                    className="tool-tile disabled:opacity-50"
                   >
-                    {loginByProfile[p.id]?.state === "loading" ? "Check ho raha hai…" : "Login check"}
+                    <span className="tool-ico">✓</span>{loginByProfile[p.id]?.state === "loading" ? "Checking…" : "Login check"}
                   </button>
+                  {p.browser === "firefox" ? (
+                    <button disabled className="tool-tile opacity-50" title="Code access sirf Chrome profiles ke liye hai">
+                      <span className="tool-ico">⌘</span>Code access (Chrome only)
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => mintAgentToken(p.id)}
+                      disabled={busy || agentByProfile[p.id]?.state === "loading" || agentByProfile[p.id]?.state === "ready"}
+                      className="tool-tile disabled:opacity-50"
+                    >
+                      <span className="tool-ico">⌘</span>{agentByProfile[p.id]?.state === "loading" ? "Making key…" : "Code access"}
+                    </button>
+                  )}
+                  {p.running ? (
+                    <button onClick={() => beginEdit(p)} disabled={busy} className="tool-tile disabled:opacity-50">
+                      <span className="tool-ico">✎</span>Edit
+                    </button>
+                  ) : (
+                    <button onClick={() => beginDelete(p.id)} disabled={busy} className="tool-tile text-rose-300 disabled:opacity-50">
+                      <span className="tool-ico">✕</span>Delete
+                    </button>
+                  )}
                 </div>
+
                 {restartConfirmId === p.id && (
                   <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3">
                     <p className="text-sm leading-relaxed text-amber-100">
@@ -783,68 +861,32 @@ export default function BrowserPanel({
                 {filesByProfile[p.id] && <p className="mt-2 text-sm text-zinc-400">{filesByProfile[p.id]}</p>}
                 <LoginResultView ui={loginByProfile[p.id]} />
 
-                {/* Code access (v21): one click mints a token an AI agent
-                    uses to drive this profile's Chrome by code. Firefox is
-                    labelled, never hidden — the host cannot do it there. */}
-                <div className="mt-2.5">
-                  {p.browser === "firefox" ? (
-                    <button disabled className="btn btn-ghost" title="Code access sirf Chrome profiles ke liye hai">
-                      Code access chaabi (sirf Chrome)
-                    </button>
-                  ) : agentByProfile[p.id]?.state !== "ready" ? (
-                    <button
-                      onClick={() => mintAgentToken(p.id)}
-                      disabled={busy || agentByProfile[p.id]?.state === "loading"}
-                      className="btn btn-ghost disabled:opacity-50"
-                    >
-                      {agentByProfile[p.id]?.state === "loading" ? "Chaabi ban rahi hai…" : "Code access chaabi"}
-                    </button>
-                  ) : null}
-                  {agentByProfile[p.id]?.state === "error" && (
-                    <p className="mt-2 text-sm text-rose-300">{agentByProfile[p.id].message}</p>
-                  )}
-                  {agentByProfile[p.id]?.state === "ready" && (
-                    <div className="mt-1 rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-4 py-3">
-                      <p className="text-sm leading-relaxed text-emerald-100">
-                        Ye address jis AI agent ko doge, wo is profile ke browser ko <strong>code se</strong> chala sakega — stream se kai guna tez. Sirf is profile ke liye hai
-                        {agentByProfile[p.id].expiresAt ? <> , aur {new Date(agentByProfile[p.id].expiresAt as string).toLocaleString()} tak chalega</> : null}.
-                      </p>
-                      <div className="mt-3 flex flex-wrap items-center gap-2">
-                        <code className="min-w-0 flex-1 select-all break-all rounded-lg bg-black/40 px-3 py-2 font-mono text-xs text-emerald-200">{agentByProfile[p.id].cdpBase}</code>
-                        <button onClick={() => copyAgentBase(p.id, agentByProfile[p.id].cdpBase ?? "")} className="btn btn-ghost">
-                          {copiedId === p.id ? "Copy ho gaya ✓" : "Copy"}
-                        </button>
-                        <button onClick={() => revokeAgentToken(p.id)} className="btn btn-danger">
-                          Chaabi khatam karo
-                        </button>
-                      </div>
+                {agentByProfile[p.id]?.state === "error" && (
+                  <p className="mt-2 text-sm text-rose-300">{agentByProfile[p.id].message}</p>
+                )}
+                {agentByProfile[p.id]?.state === "ready" && (
+                  <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-4 py-3">
+                    <p className="text-sm leading-relaxed text-emerald-100">
+                      Ye address jis AI agent ko doge, wo is profile ke browser ko <strong>code se</strong> chala sakega — stream se kai guna tez. Sirf is profile ke liye hai
+                      {agentByProfile[p.id].expiresAt ? <> , aur {new Date(agentByProfile[p.id].expiresAt as string).toLocaleString()} tak chalega</> : null}.
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <code className="min-w-0 flex-1 select-all break-all rounded-lg bg-black/40 px-3 py-2 font-mono text-xs text-emerald-200">{agentByProfile[p.id].cdpBase}</code>
+                      <button onClick={() => copyAgentBase(p.id, agentByProfile[p.id].cdpBase ?? "")} className="btn btn-ghost">
+                        {copiedId === p.id ? "Copy ho gaya ✓" : "Copy"}
+                      </button>
+                      <button onClick={() => revokeAgentToken(p.id)} className="btn btn-danger">
+                        Chaabi khatam karo
+                      </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </>
-            )}
-
-            {inUse?.profileId === p.id && (
-              <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3">
-                <p className="text-sm leading-relaxed text-amber-100">
-                  Is profile ka session pehle se chal raha hai aur screen judi hui hai (since {inUse.startedAt ? new Date(inUse.startedAt).toLocaleString() : "—"}). Doosra Start use band kar dega.
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <button onClick={() => startProfile(p.id, { mode: "attach" })} disabled={busy} className="btn btn-primary disabled:opacity-50">
-                    {busy ? "Working…" : "Wahi session kholo"}
-                  </button>
-                  <button onClick={() => startProfile(p.id, { force: true })} disabled={busy} className="btn btn-solid-danger disabled:opacity-50">
-                    {busy ? "Working…" : "Naya session zabardasti — purana band hoga"}
-                  </button>
-                  <button onClick={() => setInUse(null)} disabled={busy} className="btn btn-ghost disabled:opacity-50">
-                    Cancel
-                  </button>
-                </div>
-              </div>
             )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
       {status && profiles.length === 0 && (
         <p className="mt-4 text-sm text-zinc-400">No profiles yet — create your first profile below, then start it from here.</p>
