@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.3
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.4
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -2393,6 +2393,64 @@ server.on("upgrade", (req, socket, head) => {
   up.on("error", teardown);
   socket.on("error", teardown);
 });
+
+// --- v24.4: self-heal loop ---------------------------------------------------
+// Every minute, for every live session:
+//   * container gone/exited  -> forget the session (dashboard shows Stopped);
+//   * browser process missing twice in a row -> restart the browser in place
+//     (at most 3 times per 10 minutes per session, so a broken profile can
+//     never loop forever);
+//   * its country exit container stopped -> start it again.
+const HEAL_EVERY_MS = 60000;
+const healState = new Map(); // sessionId -> { misses, restarts: [timestamps] }
+let healRunning = false;
+async function browserAlive(s) {
+  const ff = s.browser === "firefox";
+  const patExpr = ff ? "'-profile /profile/firefo'\"'\"'x'" : "'user-data-dir=/profile/chromiu'\"'\"'m'";
+  const probe = `PAT=${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 1`;
+  const r = await dockerCode(["exec", s.containerId, "sh", "-c", probe], 10000);
+  return r.code === 0;
+}
+async function healOnce() {
+  if (healRunning) return;
+  healRunning = true;
+  try {
+    for (const [sid, s] of [...sessions]) {
+      const age = Date.now() - (s.startedAt || 0);
+      if (age < 90000) continue; // let a fresh start settle first
+      const st = await docker(["inspect", "--format", "{{.State.Status}}", s.containerId], 10000).catch(() => "gone");
+      if (st !== "running") {
+        console.log(`[heal] ${new Date().toISOString()} session ${sid.slice(0, 8)} container ${st} - removed from live list`);
+        sessions.delete(sid); healState.delete(sid);
+        continue;
+      }
+      const h = healState.get(sid) || { misses: 0, restarts: [] };
+      if (await browserAlive(s)) { h.misses = 0; }
+      else {
+        h.misses += 1;
+        h.restarts = h.restarts.filter((t) => Date.now() - t < 600000);
+        if (h.misses >= 2 && h.restarts.length < 3) {
+          console.log(`[heal] ${new Date().toISOString()} session ${sid.slice(0, 8)} browser not running - restarting it`);
+          h.restarts.push(Date.now()); h.misses = 0;
+          try { await restartBrowser(s.profileId); console.log(`[heal] session ${sid.slice(0, 8)} browser back`); }
+          catch (e) { console.error(`[heal] session ${sid.slice(0, 8)} restart failed: ${(e && e.message) || e}`); }
+        }
+      }
+      healState.set(sid, h);
+      if (s.country) {
+        const exitName = s.via === "proton" ? `scb-net-proton-${s.country}` : `scb-net-tor-${s.country}`;
+        if (!(await containerRunning(exitName))) {
+          console.log(`[heal] ${new Date().toISOString()} exit ${exitName} down - starting it`);
+          await docker(["start", exitName], 60000).catch((e) => console.error(`[heal] ${exitName}: ${(e && e.message) || e}`));
+        }
+      }
+    }
+    for (const sid of [...healState.keys()]) if (!sessions.has(sid)) healState.delete(sid);
+  } catch (e) {
+    console.error("[heal] " + ((e && e.message) || e));
+  } finally { healRunning = false; }
+}
+setInterval(() => { healOnce(); }, HEAL_EVERY_MS);
 
 server.listen(PORT, () => {
   console.log(`SCB orchestrator listening on :${PORT} (image: ${IMAGE}, profiles: ${PROFILE_ROOT})`);
