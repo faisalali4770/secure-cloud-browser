@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.4
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.5
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -695,6 +695,19 @@ async function launch(body) {
     streamTokenHash: null, streamExpiresAt: 0,
     startedAt: Date.now(), streamWsCount: 0, lastStreamSeenAt: 0
   });
+  // v24.5: one live browser per profile — stop any OLDER container of this
+  // same profile (leftovers after host restarts ate RAM on 8 GB laptops).
+  try {
+    const olds = (await docker(["ps", "-a", "--filter", `label=scb.profile=${profileId}`, "--format", "{{.ID}} {{.Label \"scb.session\"}}"], 10000).catch(() => ""))
+      .split("\n").map((l) => l.trim().split(/\s+/)).filter((x) => x[0] && x[1] && x[1] !== sessionId);
+    for (const [cid, osid] of olds) {
+      console.log(`[heal] ${new Date().toISOString()} stopping old browser ${String(osid).slice(0, 8)} of the same profile`);
+      await docker(["stop", "-t", "15", cid], 30000).catch(() => "");
+      await docker(["rm", "-f", cid], 30000).catch(() => "");
+      sessions.delete(osid); healState.delete(osid);
+      try { fs.unlinkSync(path.join(NET_DIR, `policy-${osid}.json`)); } catch { /* none */ }
+    }
+  } catch (e) { console.error("[heal] old-session cleanup: " + ((e && e.message) || e)); }
   // Wait until the browser actually answers on its stream port before
   // returning — otherwise the app opens the stream tab onto a server that
   // is still starting and the user lands on a not-yet-ready screen (the
