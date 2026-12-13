@@ -26,6 +26,23 @@ const COUNTRY_OPTIONS: [string, string, string][] = [
   ["se", "Sweden", "SE"],
   ["ch", "Switzerland", "CH"],
 ];
+// v25: browser clock / time zone, so it can match a VPN extension's country.
+const TZ_OPTIONS: [string, string][] = [
+  ["", "Automatic (matches location)"],
+  ["Europe/London", "UK — London"],
+  ["America/New_York", "USA — New York (East)"],
+  ["America/Chicago", "USA — Chicago (Central)"],
+  ["America/Los_Angeles", "USA — Los Angeles (West)"],
+  ["Europe/Berlin", "Germany — Berlin"],
+  ["Europe/Paris", "France — Paris"],
+  ["Europe/Amsterdam", "Netherlands — Amsterdam"],
+  ["America/Toronto", "Canada — Toronto"],
+  ["Europe/Stockholm", "Sweden — Stockholm"],
+  ["Europe/Zurich", "Switzerland — Zurich"],
+  ["Asia/Dubai", "UAE — Dubai"],
+  ["Asia/Singapore", "Singapore"],
+  ["Asia/Karachi", "Pakistan — Karachi"],
+];
 const COUNTRY_LABEL: Record<string, string> = Object.fromEntries(COUNTRY_OPTIONS.map(([v, l]) => [v, l]));
 
 export type ProfileSessionInfo = {
@@ -33,6 +50,7 @@ export type ProfileSessionInfo = {
   startedAt: string | null; // ISO time the live session started
   streamConnected: boolean; // a stream screen is connected right now
   country?: string | null; // v24: exit country of the live session
+  timezone?: string | null; // v25: pinned time zone of the live session
 };
 
 export type ProfileInfo = {
@@ -156,6 +174,22 @@ export default function BrowserPanel({
   function countryOf(profileId: string): string {
     return countryByProfile[profileId] || "";
   }
+  const [tzByProfile, setTzByProfile] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const ids = profileIdsKey ? profileIdsKey.split(",") : [];
+    const found: Record<string, string> = {};
+    for (const id of ids) {
+      try { const v = window.localStorage.getItem(`scb-tz-${id}`); if (v) found[id] = v; } catch { /* ignore */ }
+    }
+    if (Object.keys(found).length) setTzByProfile((m) => ({ ...found, ...m }));
+  }, [profileIdsKey]);
+  function tzOf(profileId: string): string {
+    return tzByProfile[profileId] || "";
+  }
+  function setTz(profileId: string, v: string) {
+    setTzByProfile((m) => ({ ...m, [profileId]: v }));
+    try { window.localStorage.setItem(`scb-tz-${profileId}`, v); } catch { /* ignore */ }
+  }
   function setCountry(profileId: string, v: string) {
     setCountryByProfile((m) => ({ ...m, [profileId]: v }));
     try { window.localStorage.setItem(`scb-country-${profileId}`, v); } catch { /* ignore */ }
@@ -190,7 +224,7 @@ export default function BrowserPanel({
       const res = await fetch("/api/browser/launch", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ profileId, country, ...(opts?.force ? { force: true } : {}), ...(opts?.mode ? { mode: opts.mode } : {}) }),
+        body: JSON.stringify({ profileId, country, timezone: tzOf(profileId), ...(opts?.force ? { force: true } : {}), ...(opts?.mode ? { mode: opts.mode } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.error === "session_in_use") {
@@ -745,6 +779,26 @@ export default function BrowserPanel({
                     <p className="mt-2 text-xs text-[#8F99B5]">
                       {cc ? `IP shows as ${ccLabel} · free exit, slower` : "IP shows as Pakistan · direct, fastest"}
                       {p.running && (p.session?.country ?? "") !== cc ? " · Open restarts the browser on this location" : ""}
+                    </p>
+                    <label className="mt-3 flex flex-wrap items-center gap-2 text-xs text-[#8F99B5]">
+                      Browser time zone
+                      <select
+                        value={tzOf(p.id)}
+                        onChange={(e) => setTz(p.id, e.target.value)}
+                        disabled={busy}
+                        className="field !w-auto !py-1 text-[13px]"
+                        aria-label="Browser time zone"
+                      >
+                        {TZ_OPTIONS.map(([v, label]) => (
+                          <option key={v || "auto"} value={v}>{label}</option>
+                        ))}
+                      </select>
+                      {p.running && (p.session?.timezone ?? "") !== tzOf(p.id) && (
+                        <span>· Open restarts the browser with this time</span>
+                      )}
+                    </label>
+                    <p className="mt-1 text-[11px] text-[#8F99B5]">
+                      Using a VPN extension? Keep location on Pakistan and pick the VPN&apos;s country here, so the clock matches the IP.
                     </p>
                   </>
                 )}
