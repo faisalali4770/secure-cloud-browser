@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.2
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.3
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -1968,8 +1968,8 @@ function sendDeadTabPage(res) {
 const SCB_RECONNECT_JS = `(function () {
   if (window.__scbReconnect) return;
   window.__scbReconnect = true;
-  var GIVE_UP_MS = 120000;
-  var DELAYS = [3000, 10000, 20000];
+  var GIVE_UP_MS = 600000;
+  var DELAYS = [1500, 3000, 5000, 8000, 10000];
   var KEY_N = "scb_rc_n", KEY_SINCE = "scb_rc_since";
   var unloading = false;
   window.addEventListener("beforeunload", function () { unloading = true; });
@@ -1995,8 +1995,17 @@ const SCB_RECONNECT_JS = `(function () {
     try { sessionStorage.removeItem(KEY_N); sessionStorage.removeItem(KEY_SINCE); } catch (e) {}
     hideOverlay();
   }
-  function onClose() {
+  function onClose(ev) {
     if (unloading) return;
+    // v24.3: tell the host the screen dropped (and why) — plain HTTP, so it
+    // shows up in the host log even when the websocket never arrived.
+    try {
+      var base = location.pathname.replace(/[^/]*$/, "");
+      var code = ev && typeof ev.code === "number" ? ev.code : 0;
+      var q = "c=" + code + "&n=" + (sessionStorage.getItem(KEY_N) || "0") + "&t=" + Date.now();
+      if (navigator.sendBeacon) navigator.sendBeacon(base + "__scb_wsclose?" + q);
+      else fetch(base + "__scb_wsclose?" + q, { method: "POST", keepalive: true, credentials: "include" });
+    } catch (e) {}
     var now = Date.now();
     var since = 0, n = 0;
     try {
@@ -2041,6 +2050,14 @@ const SCB_RECONNECT_JS = `(function () {
 
 function proxyHttp(req, res, session) {
   const upstreamPath = req.url.replace(/^\/s\/[^/]+/, "") || "/";
+  // v24.3: screen-drop beacon from the reconnect watcher (log only).
+  if (upstreamPath.split("?")[0].endsWith("/__scb_wsclose")) {
+    const q = (upstreamPath.split("?")[1] || "").replace(/[^a-z0-9=&]/gi, "").slice(0, 80);
+    console.log(`[ws] ${new Date().toISOString()} CLIENT-CLOSE session=${String(session.sessionId).slice(0, 8)} ${q} wsOpen=${session.streamWsCount || 0}`);
+    res.writeHead(204, { "cache-control": "no-store" });
+    res.end();
+    return;
+  }
   const up = http.request(
     { host: "127.0.0.1", port: session.hostPort, path: upstreamPath, method: req.method, headers: { ...req.headers, authorization: KASM_BASIC } },
     (upRes) => {
