@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Live browser panel for the dashboard: real status from /api/browser/status,
 // Start/Stop wired to the orchestrator via the app API. Every state shown is
@@ -13,6 +13,20 @@ import { useRef, useState } from "react";
 // Backup host power: when wake/sleep is set up (/api/host/power), a clearly
 // separated section at the bottom offers Wake host / Sleep host for the
 // BACKUP Codespace host only — those buttons never control the PC host.
+
+// v24: exit countries (host side: Proton Free when set up, else Tor).
+const COUNTRY_OPTIONS: [string, string][] = [
+  ["", "🇵🇰 Pakistan (direct)"],
+  ["us", "🇺🇸 USA"],
+  ["gb", "🇬🇧 UK"],
+  ["de", "🇩🇪 Germany"],
+  ["nl", "🇳🇱 Netherlands"],
+  ["fr", "🇫🇷 France"],
+  ["ca", "🇨🇦 Canada"],
+  ["se", "🇸🇪 Sweden"],
+  ["ch", "🇨🇭 Switzerland"],
+];
+const COUNTRY_LABEL: Record<string, string> = Object.fromEntries(COUNTRY_OPTIONS.map(([v, l]) => [v, l.replace(/^\S+\s/, "")]));
 
 export type ProfileSessionInfo = {
   active: boolean;
@@ -122,6 +136,25 @@ export default function BrowserPanel({
     Record<string, { state: "loading" | "ready" | "error"; cdpBase?: string; expiresAt?: string; message?: string }>
   >({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // v24: exit country per profile, remembered in this browser.
+  const [countryByProfile, setCountryByProfile] = useState<Record<string, string>>({});
+  const profileIdsKey = (status?.profiles ?? []).map((x) => x.id).join(",");
+  useEffect(() => {
+    const ids = profileIdsKey ? profileIdsKey.split(",") : [];
+    const found: Record<string, string> = {};
+    for (const id of ids) {
+      try { const v = window.localStorage.getItem(`scb-country-${id}`); if (v) found[id] = v; } catch { /* ignore */ }
+    }
+    if (Object.keys(found).length) setCountryByProfile((m) => ({ ...found, ...m }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileIdsKey]);
+  function countryOf(profileId: string): string {
+    return countryByProfile[profileId] || "";
+  }
+  function setCountry(profileId: string, v: string) {
+    setCountryByProfile((m) => ({ ...m, [profileId]: v }));
+    try { window.localStorage.setItem(`scb-country-${profileId}`, v); } catch { /* ignore */ }
+  }
 
   const load = refresh;
 
@@ -142,12 +175,16 @@ export default function BrowserPanel({
 
   async function startProfile(profileId: string, opts?: { force?: boolean; mode?: "attach" }) {
     setBusy(true);
-    setMsg("");
+    const country = countryOf(profileId);
+    setMsg(country ? `Starting with a ${COUNTRY_LABEL[country] || country} IP — the first time can take up to a minute…` : "");
+    // Open the tab now (inside the click) so a slow start is not popup-blocked.
+    let win: Window | null = null;
+    try { win = window.open("about:blank", "_blank"); if (win) win.opener = null; } catch { win = null; }
     try {
       const res = await fetch("/api/browser/launch", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ profileId, ...(opts?.force ? { force: true } : {}), ...(opts?.mode ? { mode: opts.mode } : {}) }),
+        body: JSON.stringify({ profileId, country, ...(opts?.force ? { force: true } : {}), ...(opts?.mode ? { mode: opts.mode } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data.error === "session_in_use") {
@@ -156,7 +193,9 @@ export default function BrowserPanel({
         setInUse({ profileId, startedAt: typeof data.startedAt === "string" ? data.startedAt : null });
       } else if (res.ok && data.streamUrl) {
         if (inUse?.profileId === profileId) setInUse(null);
-        window.open(data.streamUrl, "_blank", "noopener");
+        if (win && !win.closed) win.location.href = data.streamUrl;
+        else window.open(data.streamUrl, "_blank", "noopener");
+        win = null;
         setMsg("Browser started — it opened in a new tab. Your logins stay saved in your account storage.");
       } else {
         setMsg(data.error || "Browser could not start.");
@@ -164,6 +203,7 @@ export default function BrowserPanel({
     } catch {
       setMsg("Browser could not start — the host did not answer.");
     }
+    if (win && !win.closed) win.close();
     setBusy(false);
     refreshSoon();
   }
@@ -647,6 +687,20 @@ export default function BrowserPanel({
               </div>
             ) : (
               <div className="mt-3 flex flex-wrap items-center gap-2">
+                {p.browser !== "firefox" && (
+                  <select
+                    value={countryOf(p.id)}
+                    onChange={(e) => setCountry(p.id, e.target.value)}
+                    disabled={busy}
+                    className="field !w-auto !py-1.5 text-sm"
+                    title="Which country's IP this browser uses. Changing it restarts the browser on next Open."
+                    aria-label="Browser country"
+                  >
+                    {COUNTRY_OPTIONS.map(([v, label]) => (
+                      <option key={v} value={v}>{label}</option>
+                    ))}
+                  </select>
+                )}
                 {p.running ? (
                   <>
                     <button onClick={() => startProfile(p.id)} disabled={busy} className="btn btn-light">
