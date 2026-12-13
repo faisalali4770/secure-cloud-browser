@@ -4,6 +4,9 @@ import { getSessionUserId } from "@/lib/auth/session";
 import { getOrchestratorFor, isSessionInUse, BROWSER_LIMITS } from "@/lib/browser/orchestrator";
 import { resolveOrchestratorBaseDetailed } from "@/lib/browser/host-endpoint";
 
+// v24: picking a country can take up to a minute (exit warm-up).
+export const maxDuration = 120;
+
 // POST /api/browser/launch — start (or reconnect to) the signed-in user's
 // cloud browser and return a one-time stream URL (raw token in the path,
 // <= 5 minutes, single-use; only its hash is ever stored).
@@ -36,6 +39,11 @@ export async function POST(req: Request) {
   // replaces a live stream-connected session; mode "attach" joins it.
   const force = !!(body && body.force === true);
   const mode = body && body.mode === "attach" ? ("attach" as const) : undefined;
+  // v24: exit country chosen on the panel ("" / null = direct). Only known
+  // codes pass; anything else is treated as direct.
+  const COUNTRIES = ["us", "gb", "de", "nl", "fr", "ca", "se", "ch"];
+  const countryRaw = body && typeof body.country === "string" ? body.country.toLowerCase() : undefined;
+  const country = countryRaw === undefined ? undefined : (COUNTRIES.includes(countryRaw) ? countryRaw : null);
 
   // Resolve the host base dynamically: a fresh heartbeated tunnel URL
   // wins over the static ORCHESTRATOR_URL env var (the tunnel URL changes
@@ -74,6 +82,13 @@ export async function POST(req: Request) {
     const detailed = await orchestrator.reconnectWithSession(profile.id).catch(() => null);
     let handle = detailed?.handle ?? null;
     const liveSession = detailed?.session ?? null;
+    // v24: a live session on a DIFFERENT country than the one chosen now is
+    // not reusable — replace it (only when no screen is connected to it).
+    const countryMismatch = country !== undefined && handle && liveSession && (liveSession.country ?? null) !== country;
+    if (countryMismatch && !liveSession?.streamConnected) {
+      await orchestrator.stop(handle!.sessionId).catch(() => undefined);
+      handle = null;
+    }
     if (handle && liveSession?.streamConnected && !force && mode !== "attach") {
       return NextResponse.json(
         { error: "session_in_use", startedAt: liveSession.startedAt, streamConnected: true },
@@ -134,6 +149,7 @@ export async function POST(req: Request) {
           viewOnly: false,
           browser: profile.browser,
           label: profile.name,
+          country: country ?? null,
           force: force || undefined,
           mode
         });
