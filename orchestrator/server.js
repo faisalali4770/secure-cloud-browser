@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v23.5
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -440,7 +440,8 @@ function sessionInfo(s) {
   return {
     active: true,
     startedAt: new Date(s.startedAt || Date.now()).toISOString(),
-    streamConnected: (s.streamWsCount || 0) > 0
+    streamConnected: (s.streamWsCount || 0) > 0,
+    country: s.country || null
   };
 }
 
@@ -465,6 +466,117 @@ async function findLiveProfileSession(profileId) {
   return null;
 }
 
+// --- v24: Country / IP option ---------------------------------------------
+// The panel sends body.country ("us", "gb", ...). Chrome then gets a MANAGED
+// POLICY proxy (policy beats every extension, so no extension — ZeeFlow
+// included — can switch it off) pointing at a small exit container:
+//   * Proton VPN Free (gluetun) when /etc/scb-vpn/proton.env exists and the
+//     country is on Proton's free list — fast, unlimited;
+//   * otherwise Tor with a fixed exit country — free, no account, slower.
+// WebRTC is forced through the proxy too, so the real IP does not leak.
+const NET_COUNTRIES = {
+  us: { name: "United States", tz: "America/New_York" },
+  gb: { name: "United Kingdom", tz: "Europe/London" },
+  de: { name: "Germany", tz: "Europe/Berlin" },
+  nl: { name: "Netherlands", tz: "Europe/Amsterdam" },
+  fr: { name: "France", tz: "Europe/Paris" },
+  ca: { name: "Canada", tz: "America/Toronto" },
+  se: { name: "Sweden", tz: "Europe/Stockholm" },
+  ch: { name: "Switzerland", tz: "Europe/Zurich" }
+};
+const PROTON_FREE = new Set(["us", "nl", "ca", "ch"]);
+const PROTON_ENV = process.env.SCB_PROTON_ENV || "/etc/scb-vpn/proton.env";
+const NET_DIR = path.join(path.dirname(PROFILE_ROOT), "net");
+
+function netCountry(v) {
+  const c = String(v || "").toLowerCase();
+  return Object.prototype.hasOwnProperty.call(NET_COUNTRIES, c) ? c : null;
+}
+async function containerIp(name) {
+  const ip = await docker(["inspect", "--format", "{{.NetworkSettings.IPAddress}}", name], 10000).catch(() => "");
+  return /^\d+\.\d+\.\d+\.\d+$/.test(ip) ? ip : null;
+}
+async function containerRunning(name) {
+  const st = await docker(["inspect", "--format", "{{.State.Status}}", name], 10000).catch(() => "");
+  return st === "running";
+}
+async function waitLog(name, re, ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const r = await dockerCode(["logs", "--tail", "200", name], 10000);
+    if (re.test(r.stdout || "")) return true;
+    await new Promise((x) => setTimeout(x, 2000));
+  }
+  return false;
+}
+async function ensureTorImage() {
+  if ((await dockerCode(["image", "inspect", "scb-tor"], 10000)).code === 0) return;
+  const dir = path.join(NET_DIR, "tor-image");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "Dockerfile"), [
+    "FROM alpine:3.20",
+    "RUN apk add --no-cache tor",
+    "CMD [\"sh\",\"-c\",\"printf 'SocksPort 0.0.0.0:9050\\\\nSocksPolicy accept *\\\\nExitNodes {%s}\\\\nStrictNodes 1\\\\nDataDirectory /tmp/tordata\\\\n' \\\"$EXIT\\\" > /tmp/torrc && exec tor -f /tmp/torrc\"]",
+    ""
+  ].join("\n"));
+  await docker(["build", "-t", "scb-tor", dir], 600000);
+}
+async function ensureTor(cc) {
+  const name = `scb-net-tor-${cc}`;
+  if (!(await containerRunning(name))) {
+    await ensureTorImage();
+    await docker(["rm", "-f", name], 30000).catch(() => "");
+    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped", "-e", `EXIT=${cc}`, "scb-tor"], 120000);
+  }
+  await waitLog(name, /Bootstrapped 100%/, 60000);
+  const ip = await containerIp(name);
+  return ip ? { proxy: `socks5://${ip}:9050`, via: "tor" } : null;
+}
+async function ensureProton(cc) {
+  const name = `scb-net-proton-${cc}`;
+  if (!(await containerRunning(name))) {
+    // Proton Free allows ONE connection: stop another country's Proton
+    // container unless a live session still uses it.
+    const others = (await docker(["ps", "--format", "{{.Names}}", "--filter", "name=scb-net-proton-"], 10000).catch(() => ""))
+      .split("\n").filter((n) => n && n !== name);
+    for (const o of others) {
+      const occ = o.replace("scb-net-proton-", "");
+      if ([...sessions.values()].some((x) => x.country === occ && x.via === "proton")) return null;
+      await docker(["rm", "-f", o], 30000).catch(() => "");
+    }
+    await docker(["rm", "-f", name], 30000).catch(() => "");
+    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped",
+      "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
+      "--env-file", PROTON_ENV,
+      "-e", "VPN_SERVICE_PROVIDER=protonvpn", "-e", "FREE_ONLY=on",
+      "-e", `SERVER_COUNTRIES=${NET_COUNTRIES[cc].name}`,
+      "-e", "HTTPPROXY=on", "-e", "HTTPPROXY_LISTENING_ADDRESS=:8888",
+      "qmcgaw/gluetun"], 600000);
+  }
+  if (!(await waitLog(name, /Public IP address is/i, 60000))) return null;
+  const ip = await containerIp(name);
+  return ip ? { proxy: `http://${ip}:8888`, via: "proton" } : null;
+}
+async function prepareCountry(cc) {
+  if (!cc) return null;
+  if (PROTON_FREE.has(cc) && fs.existsSync(PROTON_ENV)) {
+    try { const r = await ensureProton(cc); if (r) return r; }
+    catch (e) { console.error("[net] proton " + cc + ": " + ((e && e.message) || e)); }
+  }
+  return await ensureTor(cc);
+}
+function writeNetPolicy(sessionId, proxy) {
+  fs.mkdirSync(NET_DIR, { recursive: true });
+  const file = path.join(NET_DIR, `policy-${sessionId}.json`);
+  fs.writeFileSync(file, JSON.stringify({
+    ProxySettings: { ProxyMode: "fixed_servers", ProxyServer: proxy },
+    WebRtcIPHandling: "disable_non_proxied_udp",
+    WebRtcIPHandlingPolicy: "disable_non_proxied_udp"
+  }));
+  fs.chmodSync(file, 0o644);
+  return file;
+}
+
 async function launch(body) {
   const profileId = safeKey(body.profileId);
   const storageKey = safeKey(body.storageKey);
@@ -477,8 +589,12 @@ async function launch(body) {
   if (existing) {
     if (typeof body.label === "string" && body.label) existing.label = body.label; // v23: sync folder name
     const streamBusy = (existing.streamWsCount || 0) > 0;
-    if (!streamBusy) return handleOf(existing, true); // reconnect — browser untouched
-    if (body.force === true) {
+    const wantCc = netCountry(body.country);
+    const countryChanged = body.country !== undefined && (existing.country || null) !== wantCc;
+    if (!streamBusy && countryChanged) {
+      await stop(existing.sessionId); // v24: new country → fresh browser
+    } else if (!streamBusy) return handleOf(existing, true); // reconnect — browser untouched
+    else if (body.force === true) {
       await stop(existing.sessionId); // explicit replacement — fall through and create fresh
     } else if (body.mode === "attach") {
       return handleOf(existing, true); // explicit join of the live session
@@ -524,6 +640,13 @@ async function launch(body) {
   catch (e) { console.error("[files] Files folder not created: " + ((e && e.message) || e)); }
   // v23: Chrome downloads go straight into Files (see setChromeDownloadDir).
   setChromeDownloadDir(profileDir);
+  // v24: country / exit proxy (Chromium only).
+  const country = browserKind === "chromium" ? netCountry(body.country) : null;
+  let net = null;
+  if (country) {
+    net = await prepareCountry(country);
+    if (!net) throw Object.assign(new Error("country_unavailable"), { http: 502, body: { error: "country_unavailable", country } });
+  }
   const stableHostname = "scb-" + (String(storageKey).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "browser");
 
   const args = [
@@ -537,8 +660,14 @@ async function launch(body) {
     "-v", `${profileDir}:/profile`,
     "--hostname", stableHostname,
     ...(fs.existsSync(machineIdFile) ? ["-v", `${machineIdFile}:/etc/machine-id:ro`] : []),
-    "-e", `TZ=${body.timezone || "UTC"}`
+    "-e", `TZ=${country ? NET_COUNTRIES[country].tz : (body.timezone || "UTC")}`,
+    "--label", `scb.country=${country || ""}`,
+    "--label", `scb.via=${net ? net.via : ""}`
   ];
+  if (net) {
+    const pol = writeNetPolicy(sessionId, net.proxy);
+    args.push("-v", `${pol}:/etc/chromium/policies/managed/scb-net.json:ro`);
+  }
   // v21: Chromium also publishes its DevTools port on localhost only —
   // the code-access proxy below is the only way in.
   if (body.browser !== "firefox") args.push("-p", "127.0.0.1::9222", "-p", "127.0.0.1::9223");
@@ -554,6 +683,7 @@ async function launch(body) {
   sessions.set(sessionId, {
     sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, storageKey, browser: browserKind,
     label: typeof body.label === "string" ? body.label : null,
+    country: country || null, via: net ? net.via : null,
     streamTokenHash: null, streamExpiresAt: 0,
     startedAt: Date.now(), streamWsCount: 0, lastStreamSeenAt: 0
   });
@@ -608,6 +738,7 @@ async function stop(sessionId) {
   // cookies/logins (no "Restore pages", no lost sign-ins), then remove.
   try { await docker(["stop", "-t", "15", s.containerId], 30000); } catch { /* already gone */ }
   try { await docker(["rm", "-f", s.containerId], 30000); } catch { /* already gone */ }
+  try { fs.unlinkSync(path.join(NET_DIR, `policy-${sessionId}.json`)); } catch { /* none */ }
   sessions.delete(sessionId);
 }
 
@@ -625,6 +756,7 @@ async function reconnect(profileId) {
     // A rediscovered session keeps its real age: the container's creation
     // time is the closest truthful startedAt after an orchestrator restart.
     const startedAt = Date.parse(info[0].Created) || Date.now();
+    const lbl = (info[0].Config && info[0].Config.Labels) || {};
     // Browser kind from the container's image (v20, for restart-browser):
     // the Firefox image is "scb-firefox"; anything else is the Chrome image.
     const browser = /firefox/i.test((info[0].Config && info[0].Config.Image) || "") ? "firefox" : "chromium";
@@ -635,7 +767,8 @@ async function reconnect(profileId) {
     sessions.set(sessionId, {
       sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, browser, streamTokenHash: null, streamExpiresAt: 0,
       ...(storageKey ? { storageKey } : {}),
-      startedAt, streamWsCount: 0, lastStreamSeenAt: 0
+      startedAt, streamWsCount: 0, lastStreamSeenAt: 0,
+      country: lbl["scb.country"] || null, via: lbl["scb.via"] || null
     });
   }
   return { sessionId, status: "running", containerRef: containerId.slice(0, 12) };
