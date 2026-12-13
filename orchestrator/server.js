@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.5
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.6
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -525,20 +525,37 @@ async function ensureTorImage() {
   ].join("\n"));
   await docker(["build", "-t", "scb-tor", dir], 600000);
 }
+// v24.6: exits are reached on a FIXED address (docker bridge gateway +
+// fixed port per country), not the container IP — a container IP changes
+// after every Docker/WSL restart, which left Chrome with a dead proxy
+// (ERR_SOCKS_CONNECTION_FAILED, found live 2026-12-13).
+const CC_INDEX = Object.keys(NET_COUNTRIES);
+async function bridgeGateway() {
+  const gw = await docker(["network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}} {{end}}"], 10000).catch(() => "");
+  return (gw.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+$/.test(x))) || "172.17.0.1";
+}
+async function publishedOk(name, innerPort, want) {
+  const out = await docker(["port", name, `${innerPort}/tcp`], 10000).catch(() => "");
+  return out.split("\n").some((l) => l.trim() === want);
+}
 async function ensureTor(cc) {
   const name = `scb-net-tor-${cc}`;
-  if (!(await containerRunning(name))) {
+  const gw = await bridgeGateway();
+  const port = 19100 + CC_INDEX.indexOf(cc);
+  const want = `${gw}:${port}`;
+  let fresh = false;
+  if (!(await containerRunning(name)) || !(await publishedOk(name, 9050, want))) {
     await ensureTorImage();
     await docker(["rm", "-f", name], 30000).catch(() => "");
-    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped", "-e", `EXIT=${cc}`, "scb-tor"], 120000);
+    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", `${want}:9050`, "-e", `EXIT=${cc}`, "scb-tor"], 120000);
+    fresh = true;
   }
-  await waitLog(name, /Bootstrapped 100%/, 60000);
-  const ip = await containerIp(name);
-  return ip ? { proxy: `socks5://${ip}:9050`, via: "tor" } : null;
+  if (fresh) await waitLog(name, /Bootstrapped 100%/, 60000);
+  return { proxy: `socks5://${want}`, via: "tor" };
 }
 async function ensureProton(cc) {
   const name = `scb-net-proton-${cc}`;
-  if (!(await containerRunning(name))) {
+  if (!(await containerRunning(name)) || !(await publishedOk(name, 8888, `${await bridgeGateway()}:${19200 + CC_INDEX.indexOf(cc)}`))) {
     // Proton Free allows ONE connection: stop another country's Proton
     // container unless a live session still uses it.
     const others = (await docker(["ps", "--format", "{{.Names}}", "--filter", "name=scb-net-proton-"], 10000).catch(() => ""))
@@ -550,6 +567,7 @@ async function ensureProton(cc) {
     }
     await docker(["rm", "-f", name], 30000).catch(() => "");
     await docker(["run", "-d", "--name", name, "--restart", "unless-stopped",
+      "-p", `${await bridgeGateway()}:${19200 + CC_INDEX.indexOf(cc)}:8888`,
       "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
       "--env-file", PROTON_ENV,
       "-e", "VPN_SERVICE_PROVIDER=protonvpn", "-e", "FREE_ONLY=on",
@@ -558,8 +576,7 @@ async function ensureProton(cc) {
       "qmcgaw/gluetun"], 600000);
   }
   if (!(await waitLog(name, /Public IP address is/i, 60000))) return null;
-  const ip = await containerIp(name);
-  return ip ? { proxy: `http://${ip}:8888`, via: "proton" } : null;
+  return { proxy: `http://${await bridgeGateway()}:${19200 + CC_INDEX.indexOf(cc)}`, via: "proton" };
 }
 async function prepareCountry(cc) {
   if (!cc) return null;
@@ -645,6 +662,7 @@ async function launch(body) {
   catch (e) { console.error("[files] Files folder not created: " + ((e && e.message) || e)); }
   // v23: Chrome downloads go straight into Files (see setChromeDownloadDir).
   setChromeDownloadDir(profileDir);
+  markChromeCleanExit(profileDir);
   // v24: country / exit proxy (Chromium only).
   const country = browserKind === "chromium" ? netCountry(body.country) : null;
   let net = null;
@@ -859,15 +877,16 @@ async function restartBrowser(profileId) {
   await dockerCode(["exec", s.containerId, "sh", "-c", ff
     ? "rm -f /profile/firefox/.parentlock /profile/firefox/lock"
     : "rm -f /profile/chromium/SingletonLock /profile/chromium/SingletonSocket /profile/chromium/SingletonCookie"], 10000);
+  if (!ff && s.storageKey) markChromeCleanExit(path.join(PROFILE_ROOT, s.storageKey));
   // Relaunch: the xstartup's exact browser command line (minus its
   // trailing "&" — docker exec -d detaches instead), on display :1, from
   // the browser user's home, with the same session env unsets.
   const launchCmd = ff
     ? "exec firefox-esr -profile /profile/firefox -no-remote -width 1024 -height 768"
-    : "exec google-chrome --user-data-dir=/profile/chromium --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --restore-last-session --start-maximized --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --remote-allow-origins=* --disable-features=DeviceBoundSessionCredentials";
+    : "exec google-chrome --user-data-dir=/profile/chromium --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --restore-last-session --start-maximized --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --remote-allow-origins=* --disable-features=DeviceBoundSessionCredentials --disable-smooth-scrolling --force-device-scale-factor=1";
   await docker(["exec", "-d", "-e", "DISPLAY=:1", "-w", "/home/browser", s.containerId, "sh", "-c",
     `unset SESSION_MANAGER; unset DBUS_SESSION_BUS_ADDRESS; ${launchCmd}`], 15000);
-  const backDeadline = Date.now() + 15000;
+  const backDeadline = Date.now() + 45000;
   let back = false;
   while (Date.now() < backDeadline) {
     if (await probeAlive()) { back = true; break; }
@@ -1837,6 +1856,21 @@ if (SYNC_ROOT) {
 // them. Only an EXISTING Preferences file is touched (a brand-new profile
 // keeps Chrome's defaults — creating the file as root would lock Chrome
 // out of it), and only when the user has not picked another folder.
+// v24.6: mark the last Chrome exit as clean — no "Restore pages?" bubble
+// after a crash, a host restart or a self-heal restart (tabs still come
+// back via --restore-last-session).
+function markChromeCleanExit(profileDir) {
+  const pref = path.join(profileDir, "chromium", "Default", "Preferences");
+  try {
+    const data = JSON.parse(fs.readFileSync(pref, "utf8"));
+    if (!data || typeof data !== "object") return;
+    const pr = (data.profile && typeof data.profile === "object") ? data.profile : {};
+    if (pr.exit_type === "Normal" && pr.exited_cleanly === true) return;
+    pr.exit_type = "Normal"; pr.exited_cleanly = true; data.profile = pr;
+    fs.writeFileSync(pref, JSON.stringify(data));
+  } catch { /* no profile yet */ }
+}
+
 function setChromeDownloadDir(profileDir) {
   const pref = path.join(profileDir, "chromium", "Default", "Preferences");
   let data;
@@ -2450,11 +2484,22 @@ async function healOnce() {
         }
       }
       healState.set(sid, h);
-      if (s.country) {
-        const exitName = s.via === "proton" ? `scb-net-proton-${s.country}` : `scb-net-tor-${s.country}`;
-        if (!(await containerRunning(exitName))) {
-          console.log(`[heal] ${new Date().toISOString()} exit ${exitName} down - starting it`);
-          await docker(["start", exitName], 60000).catch((e) => console.error(`[heal] ${exitName}: ${(e && e.message) || e}`));
+      if (s.country && s.browser !== "firefox") {
+        // v24.6: keep the exit up AND make sure Chrome's policy points at
+        // its current fixed address (old sessions used a container IP).
+        const want = await prepareCountry(s.country).catch(() => null);
+        if (want) {
+          const pf = path.join(NET_DIR, `policy-${sid}.json`);
+          let cur = "";
+          try { cur = fs.readFileSync(pf, "utf8"); } catch { /* none */ }
+          if (cur && cur.indexOf(want.proxy) === -1) {
+            console.log(`[heal] ${new Date().toISOString()} session ${sid.slice(0, 8)} proxy moved to ${want.proxy} - updating Chrome`);
+            writeNetPolicy(sid, want.proxy);
+            s.via = want.via;
+            try { await restartBrowser(s.profileId); } catch (e) { console.error(`[heal] proxy update restart: ${(e && e.message) || e}`); }
+          }
+        } else {
+          console.error(`[heal] exit for ${s.country} not available`);
         }
       }
     }
