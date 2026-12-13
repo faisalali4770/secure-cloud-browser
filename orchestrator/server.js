@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.9
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v25
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -441,7 +441,8 @@ function sessionInfo(s) {
     active: true,
     startedAt: new Date(s.startedAt || Date.now()).toISOString(),
     streamConnected: (s.streamWsCount || 0) > 0,
-    country: s.country || null
+    country: s.country || null,
+    timezone: s.tzPinned || null
   };
 }
 
@@ -637,7 +638,9 @@ async function launch(body) {
     if (typeof body.label === "string" && body.label) existing.label = body.label; // v23: sync folder name
     const streamBusy = (existing.streamWsCount || 0) > 0;
     const wantCc = netCountry(body.country);
-    const countryChanged = body.country !== undefined && (existing.country || null) !== wantCc;
+    const wantTz = body.tzPinned === true && typeof body.timezone === "string" ? body.timezone : null;
+    const countryChanged = (body.country !== undefined && (existing.country || null) !== wantCc)
+      || (body.tzPinned !== undefined && (existing.tzPinned || null) !== wantTz); // v25: time zone change too
     if (!streamBusy && countryChanged) {
       await stop(existing.sessionId); // v24: new country → fresh browser
     } else if (!streamBusy) return handleOf(existing, true); // reconnect — browser untouched
@@ -695,6 +698,9 @@ async function launch(body) {
     net = await prepareCountry(country);
     if (!net) throw Object.assign(new Error("country_unavailable"), { http: 502, body: { error: "country_unavailable", country } });
   }
+  // v25: a time zone the user pinned on the card (e.g. to match a VPN
+  // extension's country) wins over the country's default zone.
+  const tzPinned = body.tzPinned === true && typeof body.timezone === "string" && /^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(body.timezone) ? body.timezone : null;
   const stableHostname = "scb-" + (String(storageKey).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 40) || "browser");
 
   const args = [
@@ -708,7 +714,8 @@ async function launch(body) {
     "-v", `${profileDir}:/profile`,
     "--hostname", stableHostname,
     ...(fs.existsSync(machineIdFile) ? ["-v", `${machineIdFile}:/etc/machine-id:ro`] : []),
-    "-e", `TZ=${country ? NET_COUNTRIES[country].tz : (body.timezone || "UTC")}`,
+    "-e", `TZ=${tzPinned || (country ? NET_COUNTRIES[country].tz : (body.timezone || "UTC"))}`,
+    "--label", `scb.tz=${tzPinned || ""}`,
     "--label", `scb.country=${country || ""}`,
     "--label", `scb.via=${net ? net.via : ""}`
   ];
@@ -734,7 +741,7 @@ async function launch(body) {
   sessions.set(sessionId, {
     sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, storageKey, browser: browserKind,
     label: typeof body.label === "string" ? body.label : null,
-    country: country || null, via: net ? net.via : null,
+    country: country || null, via: net ? net.via : null, tzPinned,
     streamTokenHash: null, streamExpiresAt: 0,
     startedAt: Date.now(), streamWsCount: 0, lastStreamSeenAt: 0
   });
@@ -832,7 +839,7 @@ async function reconnect(profileId) {
       sessionId, containerId, hostPort, cdpPort, cdpRelayPort, cdpIp, profileId, browser, streamTokenHash: null, streamExpiresAt: 0,
       ...(storageKey ? { storageKey } : {}),
       startedAt, streamWsCount: 0, lastStreamSeenAt: 0,
-      country: lbl["scb.country"] || null, via: lbl["scb.via"] || null
+      country: lbl["scb.country"] || null, via: lbl["scb.via"] || null, tzPinned: lbl["scb.tz"] || null
     });
   }
   return { sessionId, status: "running", containerRef: containerId.slice(0, 12) };
