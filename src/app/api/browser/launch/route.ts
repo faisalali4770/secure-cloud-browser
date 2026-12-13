@@ -44,6 +44,11 @@ export async function POST(req: Request) {
   const COUNTRIES = ["us", "gb", "de", "nl", "fr", "ca", "se", "ch"];
   const countryRaw = body && typeof body.country === "string" ? body.country.toLowerCase() : undefined;
   const country = countryRaw === undefined ? undefined : (COUNTRIES.includes(countryRaw) ? countryRaw : null);
+  // v25: browser time zone pinned on the card ("" = automatic: the
+  // country's zone, or the profile's own). Only known zones pass.
+  const ZONES = ["Europe/London", "America/New_York", "America/Chicago", "America/Los_Angeles", "Europe/Berlin", "Europe/Paris", "Europe/Amsterdam", "America/Toronto", "Europe/Stockholm", "Europe/Zurich", "Asia/Dubai", "Asia/Singapore", "Asia/Karachi"];
+  const tzRaw = body && typeof body.timezone === "string" ? body.timezone : undefined;
+  const tzPin = tzRaw === undefined ? undefined : (ZONES.includes(tzRaw) ? tzRaw : null);
 
   // Resolve the host base dynamically: a fresh heartbeated tunnel URL
   // wins over the static ORCHESTRATOR_URL env var (the tunnel URL changes
@@ -84,7 +89,10 @@ export async function POST(req: Request) {
     const liveSession = detailed?.session ?? null;
     // v24: a live session on a DIFFERENT country than the one chosen now is
     // not reusable — replace it (only when no screen is connected to it).
-    const countryMismatch = country !== undefined && handle && liveSession && (liveSession.country ?? null) !== country;
+    const countryMismatch = handle && liveSession && (
+      (country !== undefined && (liveSession.country ?? null) !== country) ||
+      (tzPin !== undefined && (liveSession.timezone ?? null) !== tzPin)
+    );
     if (countryMismatch && !liveSession?.streamConnected) {
       await orchestrator.stop(handle!.sessionId).catch(() => undefined);
       handle = null;
@@ -150,6 +158,7 @@ export async function POST(req: Request) {
           browser: profile.browser,
           label: profile.name,
           country: country ?? null,
+          ...(tzPin !== undefined ? { tzPinned: tzPin !== null, ...(tzPin ? { timezone: tzPin } : {}) } : {}),
           force: force || undefined,
           mode
         });
