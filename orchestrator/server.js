@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.7
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.8
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -855,11 +855,11 @@ async function restartBrowser(profileId) {
   const ff = s.browser === "firefox";
   // Assembled-in-pieces match patterns (see the note above): Chrome is
   // found by its user-data-dir, Firefox by its -profile argument.
-  const patExpr = ff ? "'-profile /profile/firefo'\"'\"'x'" : "'user-data-dir=/profile/chromiu'\"'\"'m'";
+  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\"" : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
   const killScript = (sig) =>
-    `PAT=${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) kill -${sig} "\${d#/proc/}" 2>/dev/null;; esac; done; exit 0`;
+    `${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) kill -${sig} "\${d#/proc/}" 2>/dev/null;; esac; done; exit 0`;
   const probeScript =
-    `PAT=${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 1`;
+    `${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 1`;
   const probeAlive = async () => (await dockerCode(["exec", s.containerId, "sh", "-c", probeScript], 10000)).code === 0;
 
   await dockerCode(["exec", s.containerId, "sh", "-c", killScript("TERM")], 15000);
@@ -2467,10 +2467,12 @@ const healState = new Map(); // sessionId -> { misses, restarts: [timestamps] }
 let healRunning = false;
 async function browserAlive(s) {
   const ff = s.browser === "firefox";
-  const patExpr = ff ? "'-profile /profile/firefo'\"'\"'x'" : "'user-data-dir=/profile/chromiu'\"'\"'m'";
-  const probe = `PAT=${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 1`;
-  const r = await dockerCode(["exec", s.containerId, "sh", "-c", probe], 10000);
-  return r.code === 0;
+  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\"" : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
+  const probe = `${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 3`;
+  const r = await dockerCode(["exec", s.containerId, "sh", "-c", probe], 30000);
+  // v24.8: only a clean "not found" (3) counts as dead; a slow or failed
+  // probe on a busy laptop is "unknown" and never triggers a restart.
+  return r.code === 0 ? true : r.code === 3 ? false : null;
 }
 async function healOnce() {
   if (healRunning) return;
@@ -2486,11 +2488,12 @@ async function healOnce() {
         continue;
       }
       const h = healState.get(sid) || { misses: 0, restarts: [] };
-      if (await browserAlive(s)) { h.misses = 0; }
-      else {
+      const alive = await browserAlive(s);
+      if (alive === true) { h.misses = 0; }
+      else if (alive === false) {
         h.misses += 1;
-        h.restarts = h.restarts.filter((t) => Date.now() - t < 600000);
-        if (h.misses >= 2 && h.restarts.length < 3) {
+        h.restarts = h.restarts.filter((t) => Date.now() - t < 1800000);
+        if (h.misses >= 3 && h.restarts.length < 2) {
           console.log(`[heal] ${new Date().toISOString()} session ${sid.slice(0, 8)} browser not running - restarting it`);
           h.restarts.push(Date.now()); h.misses = 0;
           try { await restartBrowser(s.profileId); console.log(`[heal] session ${sid.slice(0, 8)} browser back`); }
