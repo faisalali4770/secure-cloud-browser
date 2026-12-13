@@ -39,6 +39,7 @@ export interface LaunchRequest {
   // v23 host: the profile's name, used ONCE to name its synced PC folder
   // (e.g. E:\SCB-Files\youtube). Older hosts ignore it.
   label?: string;
+  country?: string | null; // v24: "us" | "gb" | ... ; null/absent = direct (Pakistan)
   // Session lock (v19 orchestrator): force explicitly replaces a live
   // stream-connected session; mode "attach" explicitly joins it. Older
   // orchestrators ignore both fields.
@@ -52,6 +53,7 @@ export interface ProfileSessionInfo {
   active: boolean;
   startedAt: string | null; // ISO time the live session started
   streamConnected: boolean; // a stream screen is connected right now
+  country?: string | null; // v24: exit country of the live session (null = direct)
 }
 
 // Typed 409 from the orchestrator's session lock: a launch was refused
