@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.6
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.7
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -2038,9 +2038,22 @@ const SCB_RECONNECT_JS = `(function () {
     var el = document.getElementById("scb-reconnect-overlay");
     if (el && el.parentNode) el.parentNode.removeChild(el);
   }
+  var openCount = 0, pending = null;
   function onOpen() {
+    openCount++;
+    if (pending) { clearTimeout(pending); pending = null; }
     try { sessionStorage.removeItem(KEY_N); sessionStorage.removeItem(KEY_SINCE); } catch (e) {}
     hideOverlay();
+  }
+  // v24.7: KasmVNC opens/closes helper sockets while the screen keeps
+  // working. Only treat it as a drop when NO websockify socket is left
+  // open, re-checked after a short grace period — otherwise the page
+  // was refreshing on a perfectly working screen.
+  function onCloseRaw(ev, wasOpen) {
+    if (wasOpen) openCount = Math.max(0, openCount - 1);
+    if (unloading || openCount > 0) return;
+    if (pending) clearTimeout(pending);
+    pending = setTimeout(function () { pending = null; if (openCount === 0) onClose(ev); }, 2500);
   }
   function onClose(ev) {
     if (unloading) return;
@@ -2080,8 +2093,9 @@ const SCB_RECONNECT_JS = `(function () {
     var ws = protocols !== undefined ? new NativeWS(url, protocols) : new NativeWS(url);
     try {
       if (String(url).indexOf("websockify") !== -1) {
-        ws.addEventListener("open", onOpen);
-        ws.addEventListener("close", onClose);
+        var opened = false;
+        ws.addEventListener("open", function () { opened = true; onOpen(); });
+        ws.addEventListener("close", function (ev) { onCloseRaw(ev, opened); opened = false; });
       }
     } catch (e) {}
     return ws;
