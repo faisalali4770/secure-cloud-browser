@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.8
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v24.9
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -513,17 +513,41 @@ async function waitLog(name, re, ms) {
   }
   return false;
 }
+// v24.9: Debian Tor + tor-geoipdb. Without the GeoIP database Tor cannot
+// map "{gb}" to relays, so the country pin silently did nothing (a UK
+// pick came out as Germany, found live 2026-12-13).
+const TOR_IMAGE = "scb-tor:2";
 async function ensureTorImage() {
-  if ((await dockerCode(["image", "inspect", "scb-tor"], 10000)).code === 0) return;
-  const dir = path.join(NET_DIR, "tor-image");
+  if ((await dockerCode(["image", "inspect", TOR_IMAGE], 10000)).code === 0) return;
+  const dir = path.join(NET_DIR, "tor-image2");
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "Dockerfile"), [
-    "FROM alpine:3.20",
-    "RUN apk add --no-cache tor",
-    "CMD [\"sh\",\"-c\",\"printf 'SocksPort 0.0.0.0:9050\\\\nSocksPolicy accept *\\\\nExitNodes {%s}\\\\nStrictNodes 1\\\\nDataDirectory /tmp/tordata\\\\n' \\\"$EXIT\\\" > /tmp/torrc && exec tor -f /tmp/torrc\"]",
+  fs.writeFileSync(path.join(dir, "torrc.sh"), [
+    "#!/bin/sh",
+    "cat > /tmp/torrc <<EOF",
+    "SocksPort 0.0.0.0:9050",
+    "SocksPolicy accept *",
+    "ExitNodes {$EXIT}",
+    "StrictNodes 1",
+    "GeoIPFile /usr/share/tor/geoip",
+    "GeoIPv6File /usr/share/tor/geoip6",
+    "DataDirectory /tmp/tordata",
+    "EOF",
+    "exec tor -f /tmp/torrc",
     ""
   ].join("\n"));
-  await docker(["build", "-t", "scb-tor", dir], 600000);
+  fs.writeFileSync(path.join(dir, "Dockerfile"), [
+    "FROM debian:bookworm-slim",
+    "RUN apt-get update && apt-get install -y --no-install-recommends tor tor-geoipdb curl ca-certificates && rm -rf /var/lib/apt/lists/*",
+    "COPY torrc.sh /torrc.sh",
+    "RUN chmod 755 /torrc.sh",
+    "CMD [\"/torrc.sh\"]",
+    ""
+  ].join("\n"));
+  await docker(["build", "-t", TOR_IMAGE, dir], 900000);
+}
+async function logExitCountry(name, cc) {
+  const r = await dockerCode(["exec", name, "curl", "-s", "-m", "25", "--socks5-hostname", "127.0.0.1:9050", "https://ipwho.is/?fields=ip,country_code"], 40000);
+  console.log(`[net] ${cc} exit check: ${(r.stdout || "no answer").slice(0, 120)}`);
 }
 // v24.6: exits are reached on a FIXED address (docker bridge gateway +
 // fixed port per country), not the container IP — a container IP changes
@@ -544,13 +568,14 @@ async function ensureTor(cc) {
   const port = 19100 + CC_INDEX.indexOf(cc);
   const want = `${gw}:${port}`;
   let fresh = false;
-  if (!(await containerRunning(name)) || !(await publishedOk(name, 9050, want))) {
+  const img = await docker(["inspect", "--format", "{{.Config.Image}}", name], 10000).catch(() => "");
+  if (!(await containerRunning(name)) || !(await publishedOk(name, 9050, want)) || img !== TOR_IMAGE) {
     await ensureTorImage();
     await docker(["rm", "-f", name], 30000).catch(() => "");
-    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", `${want}:9050`, "-e", `EXIT=${cc}`, "scb-tor"], 120000);
+    await docker(["run", "-d", "--name", name, "--restart", "unless-stopped", "-p", `${want}:9050`, "-e", `EXIT=${cc}`, TOR_IMAGE], 120000);
     fresh = true;
   }
-  if (fresh) await waitLog(name, /Bootstrapped 100%/, 60000);
+  if (fresh && (await waitLog(name, /Bootstrapped 100%/, 60000))) logExitCountry(name, cc);
   return { proxy: `socks5://${want}`, via: "tor" };
 }
 async function ensureProton(cc) {
