@@ -57,7 +57,7 @@ export type ProfileSessionInfo = {
 export type ProfileInfo = {
   id: string;
   name: string;
-  browser: string; // "chromium" | "firefox"
+  browser: string; // "chromium" | "firefox" | "opera"
   description?: string | null; // optional purpose label (additive; may be absent in older responses)
   running: boolean;
   // Additive session truth (v19 host): absent/null with an older host —
@@ -688,7 +688,7 @@ export default function BrowserPanel({
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="font-display text-2xl font-bold text-white">{p.name}</span>
               <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${p.browser === "firefox" ? "bg-orange-400/10 text-orange-300" : "bg-sky-400/10 text-[#6FA8FF]"}`}>
-                {p.browser === "firefox" ? "Firefox" : "Chrome"}
+                {p.browser === "firefox" ? "Firefox" : p.browser === "opera" ? "Opera" : "Chrome"}
               </span>
               <span className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${p.running ? "bg-emerald-400/10 text-[#7DEBC8]" : "bg-white/5 text-zinc-400"}`}>
                 <span className={`h-1.5 w-1.5 rounded-full ${p.running ? "bg-[#4FE3B5]" : "bg-zinc-500"}`} />
@@ -740,6 +740,7 @@ export default function BrowserPanel({
                   >
                     <option value="chromium">Google Chrome</option>
                     <option value="firefox">Firefox</option>
+                    <option value="opera">Opera (free VPN built in)</option>
                   </select>
                 </div>
                 <input
@@ -760,7 +761,12 @@ export default function BrowserPanel({
               </div>
             ) : (
               <>
-                {p.browser !== "firefox" && (
+                {p.browser === "opera" && (
+                  <p className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-[#B7C0D8]">
+                    Opera has its own free VPN: open Opera&apos;s menu → Settings → Privacy → VPN, then pick Europe, Americas or Asia.
+                  </p>
+                )}
+                {p.browser !== "firefox" && p.browser !== "opera" && (
                   <>
                     <p className="mt-4 text-xs text-[#8F99B5]">Browser location</p>
                     <div className="mt-2 grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Browser location">
@@ -860,7 +866,7 @@ export default function BrowserPanel({
                   </label>
                   {p.running ? (
                     <button onClick={() => setRestartConfirmId(p.id)} disabled={busy} className="tool-tile disabled:opacity-50">
-                      <span className="tool-ico">↻</span>{p.browser === "firefox" ? "Restart browser" : "Restart Chrome"}
+                      <span className="tool-ico">↻</span>{p.browser === "firefox" ? "Restart browser" : p.browser === "opera" ? "Restart Opera" : "Restart Chrome"}
                     </button>
                   ) : (
                     <button onClick={() => beginEdit(p)} disabled={busy} className="tool-tile disabled:opacity-50">
@@ -969,6 +975,7 @@ export default function BrowserPanel({
               >
                 <option value="chromium">Google Chrome</option>
                 <option value="firefox">Firefox</option>
+                    <option value="opera">Opera (free VPN built in)</option>
               </select>
               <button onClick={addProfile} disabled={busy || !newName.trim()} className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-40">
                 {busy ? "Working…" : "Add profile"}
