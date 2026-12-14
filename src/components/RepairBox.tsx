@@ -12,6 +12,7 @@ type RepairStatus = {
   agentLastSeenAt: string | null;
   request: { id: string; at: string } | null;
   result: { id: string; at: string; ok: boolean; steps: Step[] } | null;
+  progress?: { id: string; at: string; steps: Step[]; current: string | null } | null;
 };
 
 function ago(iso: string | null | undefined): string {
@@ -39,7 +40,7 @@ export default function RepairBox({ hostOnline }: { hostOnline: boolean }) {
   const waiting = !!st?.request && (!st.result || st.result.id !== st.request.id);
   useEffect(() => {
     load();
-    const t = setInterval(load, waiting ? 5000 : 30000);
+    const t = setInterval(load, waiting ? 3000 : 30000);
     return () => clearInterval(t);
   }, [load, waiting]);
 
@@ -110,7 +111,22 @@ export default function RepairBox({ hostOnline }: { hostOnline: boolean }) {
       )}
 
       {waiting && st.request && (
-        <p className="mt-2 text-xs text-[#FFC764]">Requested {ago(st.request.at)} — waiting for your PC…</p>
+        <div className="mt-2 text-xs">
+          <p className="text-[#FFC764]">
+            Requested {ago(st.request.at)}
+            {st.progress ? " — your PC is repairing:" : " — waiting for your PC to pick it up (up to 1 minute)…"}
+          </p>
+          {st.progress && (
+            <ul className="mt-1 space-y-0.5 text-[#B7C0D8]">
+              {st.progress.steps.map((s, i) => (
+                <li key={i}>{s.ok ? "✓" : "✗"} {s.name}{s.note ? ` — ${s.note}` : ""}</li>
+              ))}
+              {st.progress.current && (
+                <li className="text-[#6FA8FF]"><span className="inline-block animate-pulse">●</span> {st.progress.current}</li>
+              )}
+            </ul>
+          )}
+        </div>
       )}
       {st.result && !waiting && (
         <div className="mt-2 text-xs">
