@@ -48,8 +48,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Profile name must be 1–40 characters." }, { status: 400 });
   }
   const browser = body?.browser;
-  if (browser !== "chromium" && browser !== "firefox") {
-    return NextResponse.json({ error: 'Browser must be "chromium" or "firefox".' }, { status: 400 });
+  if (browser !== "chromium" && browser !== "firefox" && browser !== "opera") {
+    return NextResponse.json({ error: 'Browser must be "chromium", "firefox" or "opera".' }, { status: 400 });
   }
   // Optional purpose label; absent is fine, malformed is a 400.
   let description: string | null = null;
@@ -109,8 +109,8 @@ export async function PATCH(req: Request) {
   }
   if (hasBrowser) {
     const browser = body.browser as string;
-    if (browser !== "chromium" && browser !== "firefox") {
-      return NextResponse.json({ error: 'Browser must be "chromium" or "firefox".' }, { status: 400 });
+    if (browser !== "chromium" && browser !== "firefox" && browser !== "opera") {
+      return NextResponse.json({ error: 'Browser must be "chromium", "firefox" or "opera".' }, { status: 400 });
     }
     data.browser = browser;
   }
