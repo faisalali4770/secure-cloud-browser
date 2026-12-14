@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v25
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v25.1
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -2204,6 +2204,9 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const parts = url.pathname.split("/").filter(Boolean);
   try {
+    if (parts[0] === "health" && parts[1] === "wsprobe" && /^wdprobe-[a-z0-9]{4,32}$/.test(parts[2] || "")) {
+      return sendJson(res, 200, { seen: wsProbeSeen.has(parts[2]) });
+    }
     if (url.pathname === "/health") {
       return sendJson(res, 200, { ok: true, docker: await dockerAvailable(), image: IMAGE, publicBase: PUBLIC_BASE });
     }
@@ -2382,8 +2385,18 @@ const server = http.createServer(async (req, res) => {
 // "Rabta toot gaya" can be traced (cookie missing? session unknown?
 // container port refused?). No cookie or token VALUES are logged.
 function wsLog(msg) { console.log(`[ws] ${new Date().toISOString()} ${msg}`); }
+// v25.1: websocket probes from the tunnel watchdog. A probe upgrade to
+// /s/wdprobe-<id>/websockify that ARRIVES here is recorded, so the
+// watchdog can tell "tunnel passes websockets" from "tunnel drops them"
+// (plain HTTP kept working while screens failed).
+const wsProbeSeen = new Map();
 server.on("upgrade", (req, socket, head) => {
   const parts = req.url.split("/").filter(Boolean);
+  if (parts[0] === "s" && /^wdprobe-[a-z0-9]{4,32}$/.test(parts[1] || "")) {
+    wsProbeSeen.set(parts[1], Date.now());
+    if (wsProbeSeen.size > 200) wsProbeSeen.delete(wsProbeSeen.keys().next().value);
+    socket.destroy(); return;
+  }
   const hasStreamCookie = /scb_stream=[a-f0-9]{64}/.test(req.headers.cookie || "");
   const sessionId = parts[0] === "s" ? parts[1] : null;
   let s = null;
