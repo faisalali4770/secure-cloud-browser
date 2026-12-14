@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v26.1
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v27
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -662,8 +662,9 @@ async function launch(body) {
   const sessionId = crypto.randomUUID();
   // Per-profile browser choice: "firefox" launches the Firefox image,
   // anything else (including absent) launches the default Chromium image.
-  const image = body.browser === "firefox" ? "scb-firefox" : IMAGE;
-  const browserKind = body.browser === "firefox" ? "firefox" : "chromium";
+  // v27: "opera" launches the Opera image (Chromium-based, own free VPN).
+  const image = body.browser === "firefox" ? "scb-firefox" : body.browser === "opera" ? "scb-opera" : IMAGE;
+  const browserKind = body.browser === "firefox" ? "firefox" : body.browser === "opera" ? "opera" : "chromium";
   const limits = body.limits || {};
   const cpus = String(limits.cpu || 2);
   const memory = `${Number(limits.memoryMb || 2048)}m`;
@@ -689,8 +690,8 @@ async function launch(body) {
   try { ensureFilesDir(storageKey); }
   catch (e) { console.error("[files] Files folder not created: " + ((e && e.message) || e)); }
   // v23: Chrome downloads go straight into Files (see setChromeDownloadDir).
-  setChromeDownloadDir(profileDir);
-  markChromeCleanExit(profileDir);
+  setChromeDownloadDir(profileDir, browserKind === "opera" ? "opera" : "chromium");
+  markChromeCleanExit(profileDir, browserKind === "opera" ? "opera" : "chromium");
   // v24: country / exit proxy (Chromium only).
   const country = browserKind === "chromium" ? netCountry(body.country) : null;
   let net = null;
@@ -729,8 +730,9 @@ async function launch(body) {
   // v21: Chromium also publishes its DevTools port on localhost only —
   // the code-access proxy below is the only way in.
   if (body.browser !== "firefox") args.push("-p", "127.0.0.1::9222", "-p", "127.0.0.1::9223");
-  // Firefox needs a bigger /dev/shm than Docker's 64 MB default.
-  if (body.browser === "firefox") args.push("--shm-size", "1g");
+  // v27: every browser gets a 1 GB /dev/shm (Docker's 64 MB default made
+  // Chrome slow on heavy pages; Firefox already had it).
+  args.push("--shm-size", "1g");
   args.push(image);
   const containerId = await docker(args, 120000);
   const info = JSON.parse(await docker(["inspect", containerId]));
@@ -786,7 +788,7 @@ async function launch(body) {
   // so relaunch it once — gracefully, via the exact restartBrowser flow —
   // with code access enabled. Best-effort on purpose: the stream session
   // is fully usable even if this fails.
-  if (browserKind === "chromium") {
+  if (browserKind === "chromium" || browserKind === "opera") {
     try { await restartBrowser(profileId); } catch { /* stream still works */ }
     try { await startCdpRelay(containerId); } catch { /* doosre rastay maujood hain */ }
   }
@@ -830,7 +832,8 @@ async function reconnect(profileId) {
     const lbl = (info[0].Config && info[0].Config.Labels) || {};
     // Browser kind from the container's image (v20, for restart-browser):
     // the Firefox image is "scb-firefox"; anything else is the Chrome image.
-    const browser = /firefox/i.test((info[0].Config && info[0].Config.Image) || "") ? "firefox" : "chromium";
+    const imgName = (info[0].Config && info[0].Config.Image) || "";
+    const browser = /firefox/i.test(imgName) ? "firefox" : /opera/i.test(imgName) ? "opera" : "chromium";
     // v23: the storageKey is the folder mounted at /profile — recovered so
     // the Files sync keeps running after an orchestrator restart.
     const pm = (info[0].Mounts || []).find((m) => m && m.Destination === "/profile");
@@ -896,9 +899,12 @@ async function restartBrowser(profileId) {
     });
   }
   const ff = s.browser === "firefox";
+  const op = s.browser === "opera";
   // Assembled-in-pieces match patterns (see the note above): Chrome is
   // found by its user-data-dir, Firefox by its -profile argument.
-  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\"" : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
+  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\""
+    : op ? "A='user-data-dir=/profile/oper'; B='a'; PAT=\"$A$B\""
+    : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
   const killScript = (sig) =>
     `${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) kill -${sig} "\${d#/proc/}" 2>/dev/null;; esac; done; exit 0`;
   const probeScript =
@@ -919,14 +925,16 @@ async function restartBrowser(profileId) {
   // Same stale-lock cleanup the image's xstartup performs before launching.
   await dockerCode(["exec", s.containerId, "sh", "-c", ff
     ? "rm -f /profile/firefox/.parentlock /profile/firefox/lock"
+    : op ? "rm -f /profile/opera/SingletonLock /profile/opera/SingletonSocket /profile/opera/SingletonCookie"
     : "rm -f /profile/chromium/SingletonLock /profile/chromium/SingletonSocket /profile/chromium/SingletonCookie"], 10000);
-  if (!ff && s.storageKey) markChromeCleanExit(path.join(PROFILE_ROOT, s.storageKey));
+  if (!ff && s.storageKey) markChromeCleanExit(path.join(PROFILE_ROOT, s.storageKey), op ? "opera" : "chromium");
   // Relaunch: the xstartup's exact browser command line (minus its
   // trailing "&" — docker exec -d detaches instead), on display :1, from
   // the browser user's home, with the same session env unsets.
   const launchCmd = ff
     ? "exec firefox-esr -profile /profile/firefox -no-remote -width 1024 -height 768"
-    : "exec google-chrome --user-data-dir=/profile/chromium --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --restore-last-session --start-maximized --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --remote-allow-origins=* --disable-features=DeviceBoundSessionCredentials --disable-smooth-scrolling --force-device-scale-factor=1";
+    : op ? "exec opera --user-data-dir=/profile/opera --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --restore-last-session --start-maximized --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --remote-allow-origins=* --disable-smooth-scrolling --force-device-scale-factor=1"
+    : "exec google-chrome --user-data-dir=/profile/chromium --no-sandbox --disable-gpu --no-first-run --no-default-browser-check --password-store=basic --restore-last-session --start-maximized --remote-debugging-port=9222 --remote-debugging-address=0.0.0.0 --remote-allow-origins=* --disable-features=DeviceBoundSessionCredentials --disable-smooth-scrolling --force-device-scale-factor=1";
   await docker(["exec", "-d", "-e", "DISPLAY=:1", "-w", "/home/browser", s.containerId, "sh", "-c",
     `unset SESSION_MANAGER; unset DBUS_SESSION_BUS_ADDRESS; ${launchCmd}`], 15000);
   const backDeadline = Date.now() + 45000;
@@ -938,7 +946,7 @@ async function restartBrowser(profileId) {
   if (!back) {
     throw Object.assign(new Error("Browser restart ke baad wapas nahi aya — profile ko Stop karke dobara Start karo."), { http: 502 });
   }
-  return { ok: true, restarted: true, browser: ff ? "firefox" : "chromium", sessionId: s.sessionId };
+  return { ok: true, restarted: true, browser: ff ? "firefox" : op ? "opera" : "chromium", sessionId: s.sessionId };
 }
 
 // --- v20: Inbox upload -------------------------------------------------------
@@ -1042,6 +1050,7 @@ async function loginCheck(profileId, bodyStorageKey) {
   const dir = path.join(PROFILE_ROOT, storageKey);
   const stores = [
     { file: path.join(dir, "chromium", "Default", "Network", "Cookies"), table: "cookies", hostCol: "host_key" },
+    { file: path.join(dir, "opera", "Default", "Network", "Cookies"), table: "cookies", hostCol: "host_key" },
     { file: path.join(dir, "chromium", "Default", "Cookies"), table: "cookies", hostCol: "host_key" },
     { file: path.join(dir, "firefox", "cookies.sqlite"), table: "moz_cookies", hostCol: "host" }
   ];
@@ -1984,8 +1993,8 @@ if (SYNC_ROOT) {
 // v24.6: mark the last Chrome exit as clean — no "Restore pages?" bubble
 // after a crash, a host restart or a self-heal restart (tabs still come
 // back via --restore-last-session).
-function markChromeCleanExit(profileDir) {
-  const pref = path.join(profileDir, "chromium", "Default", "Preferences");
+function markChromeCleanExit(profileDir, sub = "chromium") {
+  const pref = path.join(profileDir, sub, "Default", "Preferences");
   try {
     const data = JSON.parse(fs.readFileSync(pref, "utf8"));
     if (!data || typeof data !== "object") return;
@@ -1996,8 +2005,8 @@ function markChromeCleanExit(profileDir) {
   } catch { /* no profile yet */ }
 }
 
-function setChromeDownloadDir(profileDir) {
-  const pref = path.join(profileDir, "chromium", "Default", "Preferences");
+function setChromeDownloadDir(profileDir, sub = "chromium") {
+  const pref = path.join(profileDir, sub, "Default", "Preferences");
   let data;
   try { data = JSON.parse(fs.readFileSync(pref, "utf8")); } catch { return; }
   if (!data || typeof data !== "object") return;
@@ -2620,7 +2629,9 @@ const healState = new Map(); // sessionId -> { misses, restarts: [timestamps] }
 let healRunning = false;
 async function browserAlive(s) {
   const ff = s.browser === "firefox";
-  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\"" : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
+  const patExpr = ff ? "A='-profile /profile/firefo'; B='x'; PAT=\"$A$B\""
+    : s.browser === "opera" ? "A='user-data-dir=/profile/oper'; B='a'; PAT=\"$A$B\""
+    : "A='user-data-dir=/profile/chromi'; B='um'; PAT=\"$A$B\"";
   const probe = `${patExpr}; for d in /proc/[0-9]*; do c=$(tr '\\0' ' ' < "$d/cmdline" 2>/dev/null); case "$c" in *"$PAT"*) exit 0;; esac; done; exit 3`;
   const r = await dockerCode(["exec", s.containerId, "sh", "-c", probe], 30000);
   // v24.8: only a clean "not found" (3) counts as dead; a slow or failed
