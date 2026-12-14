@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import RepairBox from "./RepairBox";
 
 // Live browser panel for the dashboard: real status from /api/browser/status,
 // Start/Stop wired to the orchestrator via the app API. Every state shown is
@@ -654,6 +655,7 @@ export default function BrowserPanel({
       {prevEndText && (
         <p className="mt-2 text-sm text-zinc-500">{prevEndText}</p>
       )}
+      <RepairBox hostOnline={!!status?.hostOnline} />
       {msg && (!msgPid || !profiles.some((x) => x.id === msgPid)) && <p className="mt-3 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-zinc-200">{msg}</p>}
 
       <div className="mt-6 grid gap-5 lg:grid-cols-2">
