@@ -19,7 +19,7 @@ import { getSessionUserId } from "@/lib/auth/session";
 //   id "repair-result"  url = JSON { id, at, ok, steps }
 //   id "repair-agent"   url = ISO time the agent last checked in
 
-const ROW = { key: "repair-key", req: "repair-request", res: "repair-result", agent: "repair-agent" } as const;
+const ROW = { key: "repair-key", req: "repair-request", res: "repair-result", agent: "repair-agent", prog: "repair-progress" } as const;
 const REQUEST_COOLDOWN_MS = 90_000;
 
 async function getRow(id: string): Promise<{ url: string; updatedAt: Date } | null> {
@@ -42,6 +42,13 @@ function sameHex(a: string, b: string): boolean {
 type KeyRow = { hash: string; by: string };
 type ReqRow = { id: string; at: string; by: string };
 type ResRow = { id: string; at: string; ok: boolean; steps: { name: string; ok: boolean; note?: string }[] };
+type ProgRow = { id: string; at: string; steps: { name: string; ok: boolean; note?: string }[]; current: string | null };
+function cleanSteps(v: unknown) {
+  return Array.isArray(v) ? (v as unknown[]).slice(0, 12).map((x) => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    return { name: String(o.name ?? "").slice(0, 60), ok: o.ok === true, note: o.note ? String(o.note).slice(0, 160) : undefined };
+  }) : [];
+}
 
 // Agent auth: header x-repair-key must hash to the stored key.
 async function agentAuthorized(req: Request): Promise<boolean> {
@@ -69,7 +76,9 @@ export async function GET(req: Request) {
   const rq = parse<ReqRow>((await getRow(ROW.req))?.url);
   const rs = parse<ResRow>((await getRow(ROW.res))?.url);
   const agentRow = await getRow(ROW.agent);
+  const pg = parse<ProgRow>((await getRow(ROW.prog))?.url);
   return NextResponse.json({
+    progress: pg && rq && pg.id === rq.id && (!rs || rs.id !== rq.id) ? pg : null,
     paired: !!key,
     pairedByYou: !!key && key.by === userId,
     agentLastSeenAt: agentRow?.url ?? null,
@@ -85,11 +94,13 @@ export async function POST(req: Request) {
 
   if (req.headers.get("x-repair-key")) {
     if (!(await agentAuthorized(req))) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    if (body?.action === "progress" && typeof body.id === "string") {
+      const row: ProgRow = { id: String(body.id).slice(0, 40), at: new Date().toISOString(), steps: cleanSteps(body.steps), current: body.current ? String(body.current).slice(0, 120) : null };
+      await setRow(ROW.prog, JSON.stringify(row));
+      return NextResponse.json({ ok: true });
+    }
     if (body?.action !== "result" || typeof body.id !== "string") return NextResponse.json({ error: "Bad result." }, { status: 400 });
-    const steps = Array.isArray(body.steps) ? (body.steps as unknown[]).slice(0, 12).map((x) => {
-      const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
-      return { name: String(o.name ?? "").slice(0, 60), ok: o.ok === true, note: o.note ? String(o.note).slice(0, 160) : undefined };
-    }) : [];
+    const steps = cleanSteps(body.steps);
     const row: ResRow = { id: String(body.id).slice(0, 40), at: new Date().toISOString(), ok: body.ok === true, steps };
     await setRow(ROW.res, JSON.stringify(row));
     return NextResponse.json({ ok: true });
