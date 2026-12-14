@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v25.1
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v26
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -859,6 +859,17 @@ async function deleteProfile(body) {
       sessions.delete(sid);
     }
   }
+  // v26: the profile's PC folder goes too — only when its .scb-profile
+  // marker proves it belongs to this profile.
+  if (SYNC_ROOT && fs.existsSync(SYNC_ROOT)) {
+    const pc = syncDirPathOnly(storageKey);
+    try {
+      if (pc && pc.startsWith(SYNC_ROOT + path.sep) && fs.readFileSync(path.join(pc, ".scb-profile"), "utf8").trim() === storageKey) {
+        fs.rmSync(pc, { recursive: true, force: true });
+        console.log(`[sync] profile deleted -> PC folder removed: ${pc}`);
+      }
+    } catch { /* no folder */ }
+  }
   const dir = path.join(PROFILE_ROOT, storageKey);
   if (dir.startsWith(PROFILE_ROOT + path.sep)) {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -1359,7 +1370,7 @@ async function mintFilesToken(profileId, bodyStorageKey, label) {
   // v23.2: opening Files creates the profile's PC folder right away
   // (FILES_ROOT/<profile name>), even before the browser is started.
   const lbl = typeof label === "string" && label ? label : null;
-  if (SYNC_ROOT) { try { syncDirFor(storageKey, lbl); } catch { /* sync will retry */ } }
+  if (SYNC_ROOT) { try { fs.unlinkSync(syncPausedPath(storageKey)); } catch { /* not paused */ } try { syncDirFor(storageKey, lbl); } catch { /* sync will retry */ } }
   const raw = crypto.randomBytes(32).toString("hex");
   const exp = Date.now() + 5 * 60 * 1000;
   filesGrants.set(hashToken(raw), { profileId, storageKey, label: lbl, exp });
@@ -1716,8 +1727,13 @@ load("");
 //     time on two polls in a row), so half-written files never travel;
 //   - same file on both sides -> the newer one wins; the copy gets the
 //     source's modified time, so it does not bounce back;
-//   - DELETES ARE NOT SYNCED: nothing is ever deleted by the sync (delete a
-//     file on both sides if you want it gone);
+//   - v26: DELETES ARE SYNCED. A file both sides already had (remembered
+//     in .scb-sync-state.json) that disappears on one side is deleted on
+//     the other — unless the other copy was changed meanwhile, then that
+//     copy wins and comes back. Deleting the whole PC folder deletes the
+//     synced files on the browser side and the folder is NOT recreated
+//     until something new appears (or Files (PC) is pressed).
+//     Nothing is deleted when E: / the sync root is not reachable.
 //   - partial downloads (.crdownload), uploads in progress (.scbpart),
 //     .scb* control files and Windows clutter are skipped.
 const SYNC_ROOT = (process.env.FILES_ROOT || "").replace(/\/+$/, "");
@@ -1773,6 +1789,27 @@ function syncDirFor(storageKey, label) {
   return dir;
 }
 
+function syncStatePath(storageKey) { return path.join(PROFILE_ROOT, storageKey, ".scb-sync-state.json"); }
+function syncPausedPath(storageKey) { return path.join(PROFILE_ROOT, storageKey, ".scb-sync-paused"); }
+function syncLoadState(storageKey) {
+  try { const j = JSON.parse(fs.readFileSync(syncStatePath(storageKey), "utf8")); return { files: new Map(Object.entries(j.files || {})), dirs: new Set(j.dirs || []) }; }
+  catch { return { files: new Map(), dirs: new Set() }; }
+}
+function syncSaveState(storageKey, st) {
+  try { fs.writeFileSync(syncStatePath(storageKey), JSON.stringify({ files: Object.fromEntries(st.files), dirs: [...st.dirs] })); } catch { /* next round */ }
+}
+function sameMeta(m, rec) { return !!m && !!rec && !m.dir && m.size === rec.size && Math.abs(m.mtime - rec.mtime) < 2000; }
+// The PC folder path WITHOUT creating it (null if not decided yet).
+function syncDirPathOnly(storageKey) {
+  try { const n = fs.readFileSync(path.join(PROFILE_ROOT, storageKey, ".scb-sync-folder"), "utf8").trim(); if (n) return path.join(SYNC_ROOT, n); } catch { /* none */ }
+  return null;
+}
+async function rmFileQuiet(p) { try { await fs.promises.unlink(p); return true; } catch { return false; } }
+async function rmEmptyDirsUp(root, rel) {
+  let r = rel;
+  while (r) { try { await fs.promises.rmdir(path.join(root, r)); } catch { return; } r = r.includes("/") ? r.slice(0, r.lastIndexOf("/")) : ""; }
+}
+
 function syncSkip(name) {
   return name.startsWith(".scb") || name.endsWith(".scbpart") || name.endsWith(".scbsync") ||
     name.endsWith(".crdownload") || name.endsWith(".part") || name === "desktop.ini" || name === "Thumbs.db" ||
@@ -1825,10 +1862,56 @@ async function syncOnce(storageKey, label) {
   syncBusy.add(storageKey);
   try {
     const A = ensureFilesDir(storageKey); // browser side
+    // v26: never act when the PC drive / sync root is not reachable.
+    if (!fs.existsSync(SYNC_ROOT)) return;
+    const state = syncLoadState(storageKey);
+    const paused = fs.existsSync(syncPausedPath(storageKey));
+    const knownB = syncDirPathOnly(storageKey);
+    if (knownB && !fs.existsSync(knownB) && state.files.size + state.dirs.size > 0 && !paused) {
+      // The user deleted the whole PC folder -> delete the synced files on
+      // the browser side too, then stay paused (folder not recreated).
+      let n = 0;
+      for (const [rel, rec] of state.files) {
+        let st = null;
+        try { st = await fs.promises.stat(path.join(A, rel)); } catch { /* gone */ }
+        if (st && sameMeta({ size: st.size, mtime: st.mtimeMs }, rec) && await rmFileQuiet(path.join(A, rel))) { n++; await rmEmptyDirsUp(A, rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : ""); }
+      }
+      for (const d of [...state.dirs].sort((x, y) => y.length - x.length)) { try { await fs.promises.rmdir(path.join(A, d)); } catch { /* not empty */ } }
+      syncSaveState(storageKey, { files: new Map(), dirs: new Set() });
+      try { fs.writeFileSync(syncPausedPath(storageKey), new Date().toISOString() + "\n"); } catch { /* ignore */ }
+      syncSnap.delete(storageKey);
+      console.log(`[sync] ${storageKey}: PC folder deleted -> removed ${n} synced file(s) on the browser side; sync paused`);
+      return;
+    }
+    if (paused) {
+      // Resume only when something NEW shows up on the browser side.
+      const a0 = await syncWalk(A);
+      if (![...a0.values()].some((m) => !m.dir)) return;
+      try { fs.unlinkSync(syncPausedPath(storageKey)); } catch { /* ignore */ }
+    }
     const B = syncDirFor(storageKey, label); // PC side
     if (!B) return; // profile name not known yet — wait for the next launch
     const [a, b] = await Promise.all([syncWalk(A), syncWalk(B)]);
     const prev = syncSnap.get(storageKey) || { a: null, b: null };
+    // v26: deletes — a file both sides had last time, now gone on one side
+    for (const [rel, rec] of [...state.files]) {
+      const ma = a.get(rel), mb = b.get(rel);
+      if (!ma && !mb) { state.files.delete(rel); continue; }
+      if (ma && !mb && sameMeta(ma, rec)) {
+        if (await rmFileQuiet(path.join(A, rel))) { a.delete(rel); await rmEmptyDirsUp(A, rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : ""); }
+        state.files.delete(rel); continue;
+      }
+      if (mb && !ma && sameMeta(mb, rec)) {
+        if (await rmFileQuiet(path.join(B, rel))) { b.delete(rel); await rmEmptyDirsUp(B, rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : ""); }
+        state.files.delete(rel); continue;
+      }
+    }
+    for (const d of [...state.dirs].sort((x, y) => y.length - x.length)) {
+      const inA = a.has(d), inB = b.has(d);
+      if (inA && !inB) { try { await fs.promises.rmdir(path.join(A, d)); a.delete(d); } catch { /* has files */ } }
+      else if (inB && !inA) { try { await fs.promises.rmdir(path.join(B, d)); b.delete(d); } catch { /* has files */ } }
+      if (!a.has(d) && !b.has(d)) state.dirs.delete(d);
+    }
     // folders first (both ways)
     for (const [rel, m] of a) if (m.dir && !b.has(rel)) await fs.promises.mkdir(path.join(B, rel), { recursive: true });
     for (const [rel, m] of b) if (m.dir && !a.has(rel)) {
@@ -1850,6 +1933,16 @@ async function syncOnce(storageKey, label) {
     // remember what we saw (re-walk is not needed: copies made this round
     // got the source's mtime, so next round sees them as "same")
     syncSnap.set(storageKey, { a, b });
+    // v26: remember files/dirs that are now on BOTH sides (base for deletes)
+    const [a2, b2] = await Promise.all([syncWalk(A), syncWalk(B)]);
+    const files = new Map(), dirs = new Set();
+    for (const [rel, ma] of a2) {
+      const mb = b2.get(rel);
+      if (!mb) continue;
+      if (ma.dir && mb.dir) dirs.add(rel);
+      else if (!ma.dir && !mb.dir && ma.size === mb.size && Math.abs(ma.mtime - mb.mtime) < 2000) files.set(rel, { size: ma.size, mtime: ma.mtime });
+    }
+    syncSaveState(storageKey, { files, dirs });
     syncLastErr.delete(storageKey);
   } catch (e) {
     const msg = (e && e.message) || String(e);
