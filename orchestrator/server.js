@@ -1,4 +1,4 @@
-// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v26
+// Secure Cloud Browser — Orchestrator service (runs on the Docker host). v26.1
 //
 // This is the ONLY component allowed to manage browser containers. The web
 // app (Vercel) calls it over an internal/token-protected HTTP API — it never
@@ -2188,8 +2188,7 @@ const SCB_RECONNECT_JS = `(function () {
       var base = location.pathname.replace(/[^/]*$/, "");
       var code = ev && typeof ev.code === "number" ? ev.code : 0;
       var q = "c=" + code + "&n=" + (sessionStorage.getItem(KEY_N) || "0") + "&t=" + Date.now();
-      if (navigator.sendBeacon) navigator.sendBeacon(base + "__scb_wsclose?" + q);
-      else fetch(base + "__scb_wsclose?" + q, { method: "POST", keepalive: true, credentials: "include" });
+      (new Image()).src = base + "__scb_wsclose?" + q;
     } catch (e) {}
     var now = Date.now();
     var since = 0, n = 0;
@@ -2297,6 +2296,21 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const parts = url.pathname.split("/").filter(Boolean);
   try {
+    // v26.1: real browsers report a dropped/failed screen with a plain GET
+    // (HTTP still works when websockets do not). Recorded before the stream
+    // gate so it always counts; the tunnel watchdog reads /health/screen.
+    if (parts[0] === "s" && parts[1] && parts[2] === "__scb_wsclose") {
+      screenHealth.closes.push(Date.now());
+      if (screenHealth.closes.length > 50) screenHealth.closes.shift();
+      console.log(`[ws] ${new Date().toISOString()} CLIENT-CLOSE session=${String(parts[1]).slice(0, 8)} ${String(url.search || "").replace(/[^a-z0-9=&]/gi, "").slice(0, 60)}`);
+      res.writeHead(204, { "cache-control": "no-store" }); res.end(); return;
+    }
+    if (url.pathname === "/health/screen") {
+      const now = Date.now();
+      const recent = screenHealth.closes.filter((t) => now - t < 180000).length;
+      const failing = recent >= 3 && now - screenHealth.lastAccept > 120000;
+      return sendJson(res, 200, { failing, recentDrops: recent, lastAcceptAgoSec: screenHealth.lastAccept ? Math.round((now - screenHealth.lastAccept) / 1000) : null });
+    }
     if (parts[0] === "health" && parts[1] === "wsprobe" && /^wdprobe-[a-z0-9]{4,32}$/.test(parts[2] || "")) {
       return sendJson(res, 200, { seen: wsProbeSeen.has(parts[2]) });
     }
@@ -2483,6 +2497,7 @@ function wsLog(msg) { console.log(`[ws] ${new Date().toISOString()} ${msg}`); }
 // watchdog can tell "tunnel passes websockets" from "tunnel drops them"
 // (plain HTTP kept working while screens failed).
 const wsProbeSeen = new Map();
+const screenHealth = { closes: [], lastAccept: 0 }; // v26.1
 server.on("upgrade", (req, socket, head) => {
   const parts = req.url.split("/").filter(Boolean);
   if (parts[0] === "s" && /^wdprobe-[a-z0-9]{4,32}$/.test(parts[1] || "")) {
@@ -2545,7 +2560,7 @@ server.on("upgrade", (req, socket, head) => {
     s.lastStreamSeenAt = Date.now();
   }
   socket.setKeepAlive(true, 30000);
-  if (countStream) wsLog(`ACCEPT stream session=${s.sessionId.slice(0, 8)} port=${targetPort} path=${upstreamPath.split("?")[0]}`);
+  if (countStream) { screenHealth.lastAccept = Date.now(); wsLog(`ACCEPT stream session=${s.sessionId.slice(0, 8)} port=${targetPort} path=${upstreamPath.split("?")[0]}`); }
   let gotUpstreamBytes = false;
   const up = net.connect(targetPort, targetHost, () => {
     const headers = { ...req.headers, host: `${targetHost}:${targetPort}` };
